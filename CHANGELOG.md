@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reuse one settings snapshot and normalized domain store for all tabs during a settings broadcast.
 - Require an explicit display-sharing start and prevent concurrent capture prompts.
 - Release captured tracks after setup failures or loss of the intended target.
 - Keep capture target metadata in session storage; remove legacy persistent URLs and titles.
