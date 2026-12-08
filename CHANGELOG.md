@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.53 (release candidate)
+
+- Require Firefox Desktop 142 or newer; Android support is not declared.
+- Review the data-transmission declaration and document its scope.
+
+Full feature and network validation and signing remain outstanding.
+
 ## 1.8.52 (release candidate)
 
 - Reuse one settings snapshot and normalized domain store for all tabs during a settings broadcast.

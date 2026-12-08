@@ -1,5 +1,7 @@
 # Safe Volume Booster
 
+Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
+
 [English](README.md) | [Datenschutz](PRIVACY.md) | [Sicherheit](SECURITY.md) | [Changelog](CHANGELOG.md)
 
 Firefox-Erweiterung für laute, MSE/DASH-kompatible Lautstärkeregelung pro Tab und Domain.

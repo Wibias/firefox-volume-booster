@@ -16,7 +16,7 @@ High amplification can cause clipping, uncomfortable listening levels or damage 
 
 ## Installation and development
 
-Requires Firefox 135 or later. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. A permanent installation in standard Firefox requires signing.
+Requires Firefox Desktop 142 or later. Android is not supported. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. A permanent installation in standard Firefox requires signing.
 
 The existing extension ID is retained: `safe-volume-booster@magenta-compatible.local`. Existing open pages may need a manual reload after an update.
 
@@ -44,4 +44,4 @@ The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads
 
 ## Release status and licensing
 
-Version 1.8.52 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 1.8.53 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
