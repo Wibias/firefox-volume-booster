@@ -18,6 +18,7 @@ let targetTabId = null;
 let targetTitle = "";
 let targetUrl = "";
 let keepAliveTimer = null;
+let shareStarting = false;
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -116,7 +117,7 @@ function startKeepAlive() {
       void context.resume().catch(() => {});
     }
     if (context.state === "closed") {
-      void startShare();
+      void stopShare("Audio context closed. Click Start to share again.");
       return;
     }
     refreshLiveStatus();
@@ -184,73 +185,76 @@ async function reportShareError(error) {
 }
 
 async function startShare() {
-  stopKeepAlive();
-  await stopShare("restarting");
-  setStatus("Pick the Netflix tab or the whole screen, and enable audio if Firefox shows it.");
+  // A display-capture picker needs an explicit user gesture. Never start a
+  // second picker while one is already open or a share is active.
+  if (shareStarting || stream) return;
+  shareStarting = true;
+  startBtn.disabled = true;
   try {
+    setStatus("Pick a tab or screen, and enable audio if Firefox shows it.");
     stream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions());
+    const audioTracks = stream.getAudioTracks();
+    if (!audioTracks.length) {
+      await stopShare("Firefox has no tab audio. Close this window. Boost uses the player instead.");
+      await reportShareError("no-audio-tracks");
+      return;
+    }
+  
+    preview.srcObject = stream;
+    context = new AudioContext();
+    if (context.state === "suspended") {
+      await context.resume();
+    }
+    source = context.createMediaStreamSource(stream);
+    gainNode = context.createGain();
+    await refreshGainFromTarget();
+    wireGraph();
+  
+    const track = audioTracks[0];
+    track.addEventListener("ended", () => {
+      void stopShare("Share ended.");
+    });
+    track.addEventListener("mute", () => {
+      refreshLiveStatus();
+    });
+    track.addEventListener("unmute", () => {
+      refreshLiveStatus();
+    });
+    context.addEventListener("statechange", () => {
+      if (context?.state === "suspended") {
+        void context.resume().catch(() => {});
+      }
+      refreshLiveStatus();
+    });
+  
+    const settings = track.getSettings?.() ?? {};
+    debugLog("tab-share", "started", {
+      tabId: targetTabId,
+      contextState: context.state,
+      trackLabel: track.label,
+      trackMuted: track.muted,
+      suppressLocal: settings.suppressLocalAudioPlayback ?? null,
+      displaySurface: settings.displaySurface ?? null,
+      gain: currentGain
+    });
+  
+    setButtons(true);
+    startKeepAlive();
+    refreshLiveStatus();
+    await browser.runtime.sendMessage({
+      action: "tabShareStarted",
+      tabId: targetTabId
+    }).catch(() => {});
   } catch (error) {
     const text = String(error?.message || error);
-    setStatus(`Share cancelled or blocked: ${text}`);
+    // AudioContext construction/resume or graph setup may fail after capture.
+    // Always release every acquired track and reset the preview in that case.
+    await stopShare(`Share failed or cancelled: ${text}`);
     await reportShareError(text);
-    return;
+  } finally {
+    shareStarting = false;
+    setButtons(Boolean(stream));
   }
-
-  const audioTracks = stream.getAudioTracks();
-  if (!audioTracks.length) {
-    for (const track of stream.getTracks()) track.stop();
-    stream = null;
-    const text = "Firefox has no tab audio. Close this window. Boost uses the Netflix player instead.";
-    setStatus(text);
-    await reportShareError("no-audio-tracks");
-    return;
-  }
-
-  preview.srcObject = stream;
-  context = new AudioContext();
-  if (context.state === "suspended") {
-    await context.resume();
-  }
-  source = context.createMediaStreamSource(stream);
-  gainNode = context.createGain();
-  await refreshGainFromTarget();
-  wireGraph();
-
-  const track = audioTracks[0];
-  track.addEventListener("ended", () => {
-    void stopShare("Share ended.");
-  });
-  track.addEventListener("mute", () => {
-    refreshLiveStatus();
-  });
-  track.addEventListener("unmute", () => {
-    refreshLiveStatus();
-  });
-  context.addEventListener("statechange", () => {
-    if (context?.state === "suspended") {
-      void context.resume().catch(() => {});
-    }
-    refreshLiveStatus();
-  });
-
-  const settings = track.getSettings?.() ?? {};
-  debugLog("tab-share", "started", {
-    tabId: targetTabId,
-    contextState: context.state,
-    trackLabel: track.label,
-    trackMuted: track.muted,
-    suppressLocal: settings.suppressLocalAudioPlayback ?? null,
-    displaySurface: settings.displaySurface ?? null,
-    gain: currentGain
-  });
-
-  setButtons(true);
-  startKeepAlive();
-  refreshLiveStatus();
-  await browser.runtime.sendMessage({
-    action: "tabShareStarted",
-    tabId: targetTabId
-  }).catch(() => {});
 }
 
 async function stopShare(reason = "Share stopped.") {
@@ -314,7 +318,4 @@ browser.storage.onChanged.addListener((changes, area) => {
 
 void loadTarget().then(refreshGainFromTarget).then(() => {
   setStatus("Click Start, pick a source, and enable audio if Firefox shows it.");
-  if (navigator.userActivation?.isActive) {
-    void startShare();
-  }
 });
