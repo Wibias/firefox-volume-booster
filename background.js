@@ -70,6 +70,7 @@ function resolveVolumeForDomain(store, hostname) {
 }
 
 async function getSettings(hostname, tabId = null) {
+  await ensureShareState();
   const data = await browser.storage.local.get([
     "globalVolume",
     "useLimiter",
@@ -145,6 +146,37 @@ async function findCaptureTab() {
 
 // Session-only target information; do not retain titles or complete URLs on disk.
 const SHARE_TARGET_KEY = "tabShareTarget";
+let shareStateReady;
+let shareOpenQueue = Promise.resolve();
+
+function ensureShareState() {
+  if (!shareStateReady) {
+    shareStateReady = (async () => {
+      if (!browser.storage.session) return;
+      const stored = await browser.storage.session.get(SHARE_TARGET_KEY);
+      const target = stored[SHARE_TARGET_KEY];
+      if (!Number.isInteger(target?.tabId)) return;
+      const capture = await findCaptureTab();
+      if (!capture?.id) {
+        await browser.storage.session.remove(SHARE_TARGET_KEY);
+        return;
+      }
+      tabShareTargetTabId = target.tabId;
+      tabShareWindowId = capture.windowId ?? null;
+      tabShareActive = target.active === true;
+    })().catch(() => {});
+  }
+  return shareStateReady;
+}
+
+async function persistShareActive() {
+  const stored = await browser.storage.session.get(SHARE_TARGET_KEY);
+  const target = stored[SHARE_TARGET_KEY];
+  if (target?.tabId === tabShareTargetTabId && Number.isInteger(tabShareTargetTabId)) {
+    await browser.storage.session.set({ [SHARE_TARGET_KEY]: { ...target, active: tabShareActive } });
+  }
+}
+
 
 async function clearShareTarget() {
   const previous = tabShareTargetTabId;
@@ -156,7 +188,14 @@ async function clearShareTarget() {
   if (previous !== null) await broadcastShareSettings(previous);
 }
 
-async function openTabShareWindow(tab) {
+function openTabShareWindow(tab) {
+  const operation = shareOpenQueue.then(() => openTabShareWindowLocked(tab));
+  shareOpenQueue = operation.catch(() => {});
+  return operation;
+}
+
+async function openTabShareWindowLocked(tab) {
+  await ensureShareState();
   if (!Number.isInteger(tab?.id) || tab.incognito) return { ok: false, reason: "no-tab" };
   const hostname = safeHostname(tab.url);
   if (!hostname) return { ok: false, reason: "unsupported-tab" };
@@ -180,7 +219,7 @@ async function openTabShareWindow(tab) {
   tabShareActive = false;
   tabShareLastError = null;
   await browser.storage.session.set({
-    [SHARE_TARGET_KEY]: { tabId: tab.id, hostname }
+    [SHARE_TARGET_KEY]: { tabId: tab.id, hostname, active: false }
   });
   try {
     const win = await browser.windows.create({
@@ -241,34 +280,41 @@ browser.runtime.onMessage.addListener((message, sender) => {
       if (!id) return { ok: false, reason: "no-tab" };
       return browser.tabs.get(id).then((tab) => openTabShareWindow(tab));
     }
-    case "tabShareStarted":
+    case "tabShareStarted": return ensureShareState().then(async () => {
       if (!isCapturePage || !Number.isInteger(message.tabId) || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = true;
       tabShareLastError = null;
       // Firefox getDisplayMedia captures post-mute output. Muting the
       // source tab silences the boosted stream. Always unmute instead.
+      await persistShareActive();
       void unmuteShareTarget(tabShareTargetTabId).then(() => broadcastShareSettings());
       return { ok: true };
-    case "tabShareStopped":
+    });
+    case "tabShareStopped": return ensureShareState().then(async () => {
       if (!isCapturePage || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = false;
+      await persistShareActive();
       void broadcastShareSettings();
       return { ok: true };
-    case "tabShareFailed":
+    });
+    case "tabShareFailed": return ensureShareState().then(async () => {
       if (!isCapturePage || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = false;
       tabShareLastError = message.error ?? "unknown";
+      await persistShareActive();
       void broadcastShareSettings();
       return { ok: true };
+    });
     case "unmuteShareTarget":
       return { ok: false, reason: "automatic-unmute-disabled" };
-    case "getTabShareState":
+    case "getTabShareState": return ensureShareState().then(() => {
       if (!isPopup && !isCapturePage) return { active: false, tabId: null, lastError: null };
       return {
         active: tabShareActive,
         tabId: tabShareTargetTabId,
         lastError: tabShareLastError
       };
+    });
     default:
       return undefined;
   }
@@ -311,13 +357,15 @@ browser.storage.onChanged.addListener((changes, area) => {
 
 browser.tabs.onRemoved.addListener((tabId) => {
   void stopTabCapture(tabId);
-  if (tabId === tabShareTargetTabId) {
-    void clearShareTarget().catch(() => {});
-  }
+  void ensureShareState().then(() => {
+    if (tabId === tabShareTargetTabId) return clearShareTarget();
+  }).catch(() => {});
 });
 
 browser.windows?.onRemoved?.addListener(windowId => {
-  if (windowId === tabShareWindowId) void clearShareTarget().catch(() => {});
+  void ensureShareState().then(() => {
+    if (windowId === tabShareWindowId) return clearShareTarget();
+  }).catch(() => {});
 });
 
 // Remove the former persistent URL/title record on update and browser startup.
