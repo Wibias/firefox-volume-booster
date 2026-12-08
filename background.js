@@ -28,8 +28,7 @@ function mergeLegacySites(domains, legacySites, maxVolume) {
   }
 }
 
-async function loadDomainStore() {
-  const data = await browser.storage.local.get(["globalVolume", "maxVolume", "domains", "sites"]);
+function loadDomainStore(data) {
   const maxVolume = data.maxVolume ?? DEFAULTS.maxVolume;
   const globalVolume = clampVolume(data.globalVolume ?? DEFAULTS.globalVolume, maxVolume);
   const domains = canonicalizeDomainStore(data.domains, maxVolume, globalVolume);
@@ -69,7 +68,8 @@ function resolveVolumeForDomain(store, hostname) {
   };
 }
 
-async function getSettings(hostname) {
+async function readSettingsSnapshot() {
+  await ensureShareState();
   const data = await browser.storage.local.get([
     "globalVolume",
     "useLimiter",
@@ -79,8 +79,11 @@ async function getSettings(hostname) {
     "sites",
     "tabCapture"
   ]);
+  return { data, store: loadDomainStore(data) };
+}
 
-  const store = await loadDomainStore();
+async function getSettings(hostname, tabId = null, snapshot = null) {
+  const { data, store } = snapshot ?? await readSettingsSnapshot();
   const resolved = resolveVolumeForDomain(store, hostname);
   const domain = normalizeDomain(hostname);
 
@@ -98,9 +101,7 @@ async function getSettings(hostname) {
       ...data.tabCapture
     },
     tabShare: {
-      active: tabShareActive,
-      tabId: tabShareTargetTabId,
-      lastError: tabShareLastError
+      active: Number.isInteger(tabId) && tabShareActive && tabId === tabShareTargetTabId
     }
   };
 }
@@ -126,7 +127,7 @@ async function broadcastShareSettings(tabId = tabShareTargetTabId) {
   try {
     const tab = await browser.tabs.get(tabId);
     const host = tab.url ? safeHostname(tab.url) : null;
-    const tabSettings = await getSettings(host);
+    const tabSettings = await getSettings(host, tabId);
     await broadcastTabMessage(tabId, {
       action: "settingsChanged",
       settings: tabSettings
@@ -145,21 +146,76 @@ async function findCaptureTab() {
   return tabs[0] ?? null;
 }
 
-async function openTabShareWindow(tab) {
-  if (!tab?.id) return { ok: false, reason: "no-tab" };
-  tabShareTargetTabId = tab.id;
-  await browser.storage.local.set({
-    tabShareTarget: {
-      tabId: tab.id,
-      title: tab.title ?? "",
-      url: tab.url ?? ""
-    }
-  });
-  void unmuteShareTarget(tab.id);
+// Session-only target information; do not retain titles or complete URLs on disk.
+const SHARE_TARGET_KEY = "tabShareTarget";
+let shareStateReady;
+let shareOpenQueue = Promise.resolve();
+
+function ensureShareState() {
+  if (!shareStateReady) {
+    shareStateReady = (async () => {
+      if (!browser.storage.session) return;
+      const stored = await browser.storage.session.get(SHARE_TARGET_KEY);
+      const target = stored[SHARE_TARGET_KEY];
+      if (!Number.isInteger(target?.tabId)) return;
+      const capture = await findCaptureTab();
+      let boundTab;
+      try { boundTab = await browser.tabs.get(target.tabId); } catch {}
+      if (!capture?.id || !boundTab || boundTab.incognito || safeHostname(boundTab.url) !== target.hostname) {
+        await browser.storage.session.remove(SHARE_TARGET_KEY);
+        return;
+      }
+      tabShareTargetTabId = target.tabId;
+      tabShareWindowId = capture.windowId ?? null;
+      tabShareActive = target.active === true;
+    })().catch(() => {});
+  }
+  return shareStateReady;
+}
+
+async function persistShareActive() {
+  const stored = await browser.storage.session.get(SHARE_TARGET_KEY);
+  const target = stored[SHARE_TARGET_KEY];
+  if (target?.tabId === tabShareTargetTabId && Number.isInteger(tabShareTargetTabId)) {
+    await browser.storage.session.set({ [SHARE_TARGET_KEY]: { ...target, active: tabShareActive } });
+  }
+}
+
+
+async function clearShareTarget() {
+  const previous = tabShareTargetTabId;
+  tabShareTargetTabId = null;
+  tabShareWindowId = null;
+  tabShareActive = false;
+  tabShareLastError = null;
+  await browser.storage.session.remove(SHARE_TARGET_KEY);
+  if (previous !== null) await broadcastShareSettings(previous);
+}
+
+function serializeShare(operation) {
+  const result = shareOpenQueue.then(operation);
+  shareOpenQueue = result.catch(() => {});
+  return result;
+}
+
+function openTabShareWindow(tab) {
+  return serializeShare(() => openTabShareWindowLocked(tab));
+}
+
+async function openTabShareWindowLocked(tab) {
+  await ensureShareState();
+  if (!Number.isInteger(tab?.id) || tab.incognito) return { ok: false, reason: "no-tab" };
+  const hostname = safeHostname(tab.url);
+  if (!hostname) return { ok: false, reason: "unsupported-tab" };
 
   const existing = await findCaptureTab();
   if (existing?.id) {
-    tabShareWindowId = existing.windowId ?? tabShareWindowId;
+    const stored = await browser.storage.session.get(SHARE_TARGET_KEY);
+    if (stored[SHARE_TARGET_KEY]?.tabId !== tab.id) {
+      return { ok: false, reason: "Close the existing Tab-Share window before changing the target." };
+    }
+    tabShareTargetTabId = tab.id;
+    tabShareWindowId = existing.windowId ?? null;
     await browser.tabs.update(existing.id, { active: true });
     if (existing.windowId) {
       await browser.windows.update(existing.windowId, { focused: true });
@@ -167,14 +223,25 @@ async function openTabShareWindow(tab) {
     return { ok: true, reason: "reuse-window" };
   }
 
-  const win = await browser.windows.create({
-    url: capturePageUrl(),
-    type: "popup",
-    width: 460,
-    height: 420
+  tabShareTargetTabId = tab.id;
+  tabShareActive = false;
+  tabShareLastError = null;
+  await browser.storage.session.set({
+    [SHARE_TARGET_KEY]: { tabId: tab.id, hostname, active: false }
   });
-  tabShareWindowId = win.id ?? null;
-  return { ok: true, reason: "opened" };
+  try {
+    const win = await browser.windows.create({
+      url: capturePageUrl(),
+      type: "popup",
+      width: 460,
+      height: 420
+    });
+    tabShareWindowId = win.id ?? null;
+    return { ok: true, reason: "opened" };
+  } catch (error) {
+    await clearShareTarget();
+    throw error;
+  }
 }
 
 async function notifyCapturePage(settings) {
@@ -184,12 +251,15 @@ async function notifyCapturePage(settings) {
   }).catch(() => {});
 }
 browser.runtime.onMessage.addListener((message, sender) => {
-  const tabId = sender.tab?.id;
+  if (!message || typeof message.action !== "string") return undefined;
+  const tabId = sender?.tab?.id;
+  const isCapturePage = sender?.url === capturePageUrl();
+  const isPopup = sender?.url === browser.runtime.getURL("popup/popup.html");
 
   switch (message.action) {
     case "getSettings": {
       const hostname = sender.tab?.url ? safeHostname(sender.tab.url) : null;
-      return getSettings(hostname);
+      return getSettings(hostname, tabId);
     }
     case "startTabCapture":
       if (!tabId) return { active: false, reason: "no-tab" };
@@ -213,35 +283,49 @@ browser.runtime.onMessage.addListener((message, sender) => {
     case "getSettingsForHost":
       return getSettings(message.hostname ?? null);
     case "openTabShare": {
+      if (!isPopup) return { ok: false, reason: "unauthorized-sender" };
       const id = message.tabId ?? tabId;
       if (!id) return { ok: false, reason: "no-tab" };
       return browser.tabs.get(id).then((tab) => openTabShareWindow(tab));
     }
-    case "tabShareStarted":
+    case "tabShareStarted": return serializeShare(async () => {
+      await ensureShareState();
+      if (!isCapturePage || !Number.isInteger(message.tabId) || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = true;
       tabShareLastError = null;
-      tabShareTargetTabId = message.tabId ?? tabShareTargetTabId;
       // Firefox getDisplayMedia captures post-mute output. Muting the
       // source tab silences the boosted stream. Always unmute instead.
+      await persistShareActive();
       void unmuteShareTarget(tabShareTargetTabId).then(() => broadcastShareSettings());
       return { ok: true };
-    case "tabShareStopped":
+    });
+    case "tabShareStopped": return serializeShare(async () => {
+      await ensureShareState();
+      if (!isCapturePage || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = false;
-      void unmuteShareTarget(tabShareTargetTabId).then(() => broadcastShareSettings());
-      return { ok: true };
-    case "tabShareFailed":
-      tabShareActive = false;
-      tabShareLastError = message.error ?? "unknown";
+      await persistShareActive();
       void broadcastShareSettings();
       return { ok: true };
+    });
+    case "tabShareFailed": return serializeShare(async () => {
+      await ensureShareState();
+      if (!isCapturePage || message.tabId !== tabShareTargetTabId) return { ok: false };
+      tabShareActive = false;
+      tabShareLastError = message.error ?? "unknown";
+      await persistShareActive();
+      void broadcastShareSettings();
+      return { ok: true };
+    });
     case "unmuteShareTarget":
-      return unmuteShareTarget(message.tabId ?? tabShareTargetTabId);
-    case "getTabShareState":
+      return { ok: false, reason: "automatic-unmute-disabled" };
+    case "getTabShareState": return ensureShareState().then(() => {
+      if (!isPopup && !isCapturePage) return { active: false, tabId: null, lastError: null };
       return {
         active: tabShareActive,
         tabId: tabShareTargetTabId,
         lastError: tabShareLastError
       };
+    });
     default:
       return undefined;
   }
@@ -257,15 +341,15 @@ browser.storage.onChanged.addListener((changes, area) => {
     }
   }
 
-  if (!changes.globalVolume && !changes.useLimiter && !changes.debugEnabled && !changes.domains && !changes.sites && !changes.tabCapture && !changes.tabShareTarget) {
+  if (!changes.globalVolume && !changes.useLimiter && !changes.debugEnabled && !changes.domains && !changes.sites && !changes.tabCapture) {
     return;
   }
 
-  browser.tabs.query({}).then((tabs) => {
+  Promise.all([browser.tabs.query({}), readSettingsSnapshot()]).then(([tabs, snapshot]) => {
     for (const tab of tabs) {
       if (!tab.id) continue;
       const hostname = tab.url ? safeHostname(tab.url) : null;
-      void getSettings(hostname).then((tabSettings) => {
+      void getSettings(hostname, tab.id, snapshot).then((tabSettings) => {
         void broadcastTabMessage(tab.id, {
           action: "settingsChanged",
           settings: tabSettings,
@@ -276,7 +360,7 @@ browser.storage.onChanged.addListener((changes, area) => {
     if (tabShareTargetTabId) {
       void browser.tabs.get(tabShareTargetTabId).then((tab) => {
         const host = tab.url ? safeHostname(tab.url) : null;
-        return getSettings(host).then((tabSettings) => notifyCapturePage(tabSettings));
+        return getSettings(host, tab.id, snapshot).then((tabSettings) => notifyCapturePage(tabSettings));
       }).catch(() => {});
     }
   });
@@ -284,10 +368,37 @@ browser.storage.onChanged.addListener((changes, area) => {
 
 browser.tabs.onRemoved.addListener((tabId) => {
   void stopTabCapture(tabId);
-  if (tabId === tabShareTargetTabId) {
-    tabShareTargetTabId = null;
-  }
+  void serializeShare(async () => {
+    await ensureShareState();
+    if (tabId === tabShareTargetTabId) return clearShareTarget();
+  }).catch(() => {});
 });
+
+browser.windows?.onRemoved?.addListener(windowId => {
+  void serializeShare(async () => {
+    await ensureShareState();
+    if (windowId === tabShareWindowId) return clearShareTarget();
+  }).catch(() => {});
+});
+
+browser.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+  if (!changeInfo.url) return;
+  void serializeShare(async () => {
+    await ensureShareState();
+    if (tabId !== tabShareTargetTabId) return;
+    const stored = await browser.storage.session.get(SHARE_TARGET_KEY);
+    if (safeHostname(changeInfo.url) !== stored[SHARE_TARGET_KEY]?.hostname) {
+      await clearShareTarget();
+    }
+  }).catch(() => {});
+});
+
+// Remove the former persistent URL/title record on update and browser startup.
+function removeLegacyShareTarget() {
+  return browser.storage.local.remove(SHARE_TARGET_KEY).catch(() => {});
+}
+browser.runtime.onInstalled?.addListener(() => { void removeLegacyShareTarget(); });
+browser.runtime.onStartup?.addListener(() => { void removeLegacyShareTarget(); });
 
 function safeHostname(url) {
   try {
@@ -297,23 +408,5 @@ function safeHostname(url) {
   }
 }
 
-const DRM_TAB_MATCHES = [
-  "*://*.netflix.com/*",
-  "*://*.disneyplus.com/*",
-  "*://*.primevideo.com/*",
-  "*://*.amazon.com/*",
-  "*://*.hulu.com/*",
-  "*://*.max.com/*",
-  "*://*.hbomax.com/*",
-  "*://*.paramountplus.com/*",
-  "*://*.peacocktv.com/*",
-  "*://*.apple.com/*"
-];
-
-browser.runtime.onInstalled.addListener(() => {
-  void browser.tabs.query({ url: DRM_TAB_MATCHES }).then((tabs) => {
-    for (const tab of tabs) {
-      if (tab.id) void browser.tabs.reload(tab.id);
-    }
-  });
-});
+// Existing documents keep their current script lifecycle after an update.
+// The user may reload a page explicitly to activate updated content scripts.

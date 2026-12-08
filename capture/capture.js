@@ -15,9 +15,9 @@ let limiter = null;
 let currentGain = 1;
 let useLimiter = false;
 let targetTabId = null;
-let targetTitle = "";
-let targetUrl = "";
+let targetHostname = "";
 let keepAliveTimer = null;
+let shareStarting = false;
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -32,7 +32,7 @@ function setGainUi(volumePercent) {
 }
 
 function setButtons(active) {
-  startBtn.disabled = active;
+  startBtn.disabled = active || targetTabId === null;
   stopBtn.disabled = !active;
 }
 
@@ -87,7 +87,6 @@ function refreshLiveStatus(extra = "") {
   const { ctx, trackState, gain } = describeLiveState();
   if (trackState === "muted") {
     setStatus(`Captured audio is muted (${gain}%). Unmute the Netflix tab speaker icon.`);
-    void browser.runtime.sendMessage({ action: "unmuteShareTarget", tabId: targetTabId }).catch(() => {});
     return;
   }
   if (trackState === "ended") {
@@ -116,7 +115,7 @@ function startKeepAlive() {
       void context.resume().catch(() => {});
     }
     if (context.state === "closed") {
-      void startShare();
+      void stopShare("Audio context closed. Click Start to share again.");
       return;
     }
     refreshLiveStatus();
@@ -132,26 +131,23 @@ async function applySettings(settings) {
 }
 
 async function loadTarget() {
-  const data = await browser.storage.local.get(["tabShareTarget"]);
-  const target = data.tabShareTarget ?? {};
-  targetTabId = target.tabId ?? null;
-  targetTitle = target.title || "Video tab";
-  targetUrl = target.url || "";
-  const host = targetUrl ? (globalThis.normalizeDomain?.(new URL(targetUrl).hostname) ?? new URL(targetUrl).hostname) : "";
-  targetEl.textContent = host
-    ? `Target: ${host} — ${targetTitle}`
-    : `Target: ${targetTitle}`;
+  const data = await browser.storage.session.get("tabShareTarget");
+  const target = data.tabShareTarget;
+  targetTabId = Number.isInteger(target?.tabId) ? target.tabId : null;
+  targetHostname = typeof target?.hostname === "string" ? target.hostname : "";
+  targetEl.textContent = targetHostname ? `Target: ${targetHostname}` : "Target unavailable";
+  if (!stream && !shareStarting) setButtons(false);
+  return targetTabId;
 }
 
 async function refreshGainFromTarget() {
-  if (!targetUrl) {
+  if (!targetHostname) {
     setGainUi(100);
     return;
   }
-  const hostname = globalThis.normalizeDomain?.(new URL(targetUrl).hostname) ?? new URL(targetUrl).hostname;
   const settings = await browser.runtime.sendMessage({
     action: "getSettingsForHost",
-    hostname
+    hostname: targetHostname
   });
   await applySettings(settings);
 }
@@ -184,73 +180,80 @@ async function reportShareError(error) {
 }
 
 async function startShare() {
-  stopKeepAlive();
-  await stopShare("restarting");
-  setStatus("Pick the Netflix tab or the whole screen, and enable audio if Firefox shows it.");
+  // A display-capture picker needs an explicit user gesture. Never start a
+  // second picker while one is already open or a share is active.
+  if (shareStarting || stream) return;
+  shareStarting = true;
+  startBtn.disabled = true;
   try {
+    const requestedTabId = targetTabId;
+    if (!Number.isInteger(requestedTabId)) throw new Error("Capture target is unavailable. Reopen Tab-Share.");
+    setStatus("Pick the intended tab or screen, and enable audio if Firefox shows it.");
     stream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions());
+    if (await loadTarget() !== requestedTabId) throw new Error("Capture target changed or closed.");
+    const audioTracks = stream.getAudioTracks();
+    if (!audioTracks.length) {
+      await stopShare("Firefox has no tab audio. Close this window. Boost uses the player instead.");
+      await reportShareError("no-audio-tracks");
+      return;
+    }
+  
+    preview.srcObject = stream;
+    context = new AudioContext();
+    if (context.state === "suspended") {
+      await context.resume();
+    }
+    source = context.createMediaStreamSource(stream);
+    gainNode = context.createGain();
+    await refreshGainFromTarget();
+    wireGraph();
+  
+    const track = audioTracks[0];
+    track.addEventListener("ended", () => {
+      void stopShare("Share ended.");
+    });
+    track.addEventListener("mute", () => {
+      refreshLiveStatus();
+    });
+    track.addEventListener("unmute", () => {
+      refreshLiveStatus();
+    });
+    context.addEventListener("statechange", () => {
+      if (context?.state === "suspended") {
+        void context.resume().catch(() => {});
+      }
+      refreshLiveStatus();
+    });
+  
+    const settings = track.getSettings?.() ?? {};
+    debugLog("tab-share", "started", {
+      tabId: targetTabId,
+      contextState: context.state,
+      trackLabel: track.label,
+      trackMuted: track.muted,
+      suppressLocal: settings.suppressLocalAudioPlayback ?? null,
+      displaySurface: settings.displaySurface ?? null,
+      gain: currentGain
+    });
+  
+    setButtons(true);
+    startKeepAlive();
+    refreshLiveStatus();
+    const result = await browser.runtime.sendMessage({
+      action: "tabShareStarted",
+      tabId: targetTabId
+    });
+    if (!result?.ok) throw new Error("Capture target is no longer authorized.");
   } catch (error) {
     const text = String(error?.message || error);
-    setStatus(`Share cancelled or blocked: ${text}`);
+    // AudioContext construction/resume or graph setup may fail after capture.
+    // Always release every acquired track and reset the preview in that case.
+    await stopShare(`Share failed or cancelled: ${text}`);
     await reportShareError(text);
-    return;
+  } finally {
+    shareStarting = false;
+    setButtons(Boolean(stream));
   }
-
-  const audioTracks = stream.getAudioTracks();
-  if (!audioTracks.length) {
-    for (const track of stream.getTracks()) track.stop();
-    stream = null;
-    const text = "Firefox has no tab audio. Close this window. Boost uses the Netflix player instead.";
-    setStatus(text);
-    await reportShareError("no-audio-tracks");
-    return;
-  }
-
-  preview.srcObject = stream;
-  context = new AudioContext();
-  if (context.state === "suspended") {
-    await context.resume();
-  }
-  source = context.createMediaStreamSource(stream);
-  gainNode = context.createGain();
-  await refreshGainFromTarget();
-  wireGraph();
-
-  const track = audioTracks[0];
-  track.addEventListener("ended", () => {
-    void stopShare("Share ended.");
-  });
-  track.addEventListener("mute", () => {
-    refreshLiveStatus();
-  });
-  track.addEventListener("unmute", () => {
-    refreshLiveStatus();
-  });
-  context.addEventListener("statechange", () => {
-    if (context?.state === "suspended") {
-      void context.resume().catch(() => {});
-    }
-    refreshLiveStatus();
-  });
-
-  const settings = track.getSettings?.() ?? {};
-  debugLog("tab-share", "started", {
-    tabId: targetTabId,
-    contextState: context.state,
-    trackLabel: track.label,
-    trackMuted: track.muted,
-    suppressLocal: settings.suppressLocalAudioPlayback ?? null,
-    displaySurface: settings.displaySurface ?? null,
-    gain: currentGain
-  });
-
-  setButtons(true);
-  startKeepAlive();
-  refreshLiveStatus();
-  await browser.runtime.sendMessage({
-    action: "tabShareStarted",
-    tabId: targetTabId
-  }).catch(() => {});
 }
 
 async function stopShare(reason = "Share stopped.") {
@@ -306,15 +309,19 @@ browser.runtime.onMessage.addListener((message) => {
 });
 
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local") return;
-  if (changes.globalVolume || changes.useLimiter || changes.domains || changes.sites || changes.tabShareTarget) {
-    void loadTarget().then(refreshGainFromTarget);
+  if (area === "session" && changes.tabShareTarget && !changes.tabShareTarget.newValue) {
+    void stopShare("Capture target closed. Reopen Tab-Share.").then(loadTarget).catch(() => {});
+    return;
+  }
+  if (area === "local" && (changes.globalVolume || changes.useLimiter || changes.domains || changes.sites)) {
+    void refreshGainFromTarget();
   }
 });
 
 void loadTarget().then(refreshGainFromTarget).then(() => {
-  setStatus("Click Start, pick a source, and enable audio if Firefox shows it.");
-  if (navigator.userActivation?.isActive) {
-    void startShare();
-  }
+  startBtn.disabled = targetTabId === null;
+  setStatus(targetTabId === null ? "Capture target unavailable. Reopen Tab-Share." : "Click Start, choose the intended source, and enable audio if Firefox shows it.");
+}).catch(() => {
+  startBtn.disabled = true;
+  setStatus("Capture target unavailable. Reopen Tab-Share.");
 });

@@ -1200,7 +1200,7 @@ effectiveOutputGain(boostGain) {
   );
 
   debugLog("boot", "page boost ready", {
-    extensionVersion: "1.8.51",
+    extensionVersion: "1.8.52",
     href: location.href.slice(0, 120),
     hook: Boolean(window.__SVBHook)
   });

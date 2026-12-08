@@ -8,7 +8,7 @@
 
 const EXT_SOURCE = "safe-volume-booster";
 const PAGE_SOURCE = "safe-volume-booster-page";
-const EXT_VERSION = "1.8.51";
+const EXT_VERSION = "1.8.52";
 
 let settings = {
   volume: 100,
@@ -64,7 +64,7 @@ function syncPageSettings(reason) {
     settings: {
       volume: effectiveVolume,
       useLimiter: settings.useLimiter,
-      tabShare: settings.tabShare ?? { active: false, tabId: null }
+      tabShare: { active: Boolean(settings.tabShare?.active) }
     }
   });
 }
@@ -128,8 +128,7 @@ async function maybeTabCapture(reason) {
     debugLog("tab-share", "drm-host-page-audio-skipped", {
       reason,
       volume: settings.volume,
-      tabShareActive: Boolean(settings.tabShare?.active),
-      tabShareTabId: settings.tabShare?.tabId ?? null
+      tabShareActive: Boolean(settings.tabShare?.active)
     }, {
       changeOnly: true,
       heartbeatMs: 15000,

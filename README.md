@@ -1,31 +1,47 @@
 # Safe Volume Booster
 
-Firefox-Erweiterung für laute, MSE/DASH-kompatible Lautstärkeregelung pro Tab und Domain.
+A Firefox extension for per-domain and global media-volume control, including Web Audio amplification for supported players.
 
-## Funktionen
+[Deutsch](README.de.md) | [Privacy](PRIVACY.md) | [Security](SECURITY.md) | [Changelog](CHANGELOG.md)
 
-- Lautstärke pro Domain oder als globaler Standard, bis 500 %.
-- Kompatibel mit Media Source Extensions (MSE) und DASH-Playern.
-- Optionales Abgreifen des Tab-Audios über `getDisplayMedia`, wenn die normale Verstärkung nicht greift.
-- Keine Änderung an der Signatur bestehender Webseiten; die Verstärkung läuft über einen kontrollierten Audio-Graphen.
+## Features
 
-## Installation
+- Per-domain or global volume settings, up to 500%.
+- Optional audio limiter.
+- Media-player integration for supported MSE/DASH and other HTML media.
+- An optional Firefox display-sharing path for cases where ordinary amplification is unavailable.
+- Local diagnostics for troubleshooting audio routing.
 
-- Zum Testen: `about:debugging#/runtime/this-firefox` öffnen, **Temporäres Add-on laden** und die `manifest.json` auswählen.
-- Für eine dauerhafte Installation das XPI signieren lassen.
+High amplification can cause clipping, uncomfortable listening levels or damage to hearing and equipment. Start at a low volume. Compatibility with every player or protected media source is not guaranteed. Firefox determines the capture source; choose the intended source explicitly and stop sharing when finished.
 
-## Build
+## Installation and development
+
+Requires Firefox 135 or later. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. A permanent installation in standard Firefox requires signing.
+
+The existing extension ID is retained: `safe-volume-booster@magenta-compatible.local`. Existing open pages may need a manual reload after an update.
+
+## Permissions and privacy
+
+Website and frame access lets the extension find and process media on arbitrary supported sites. Storage retains volume preferences; tab and navigation APIs support per-site routing and capture. Display sharing requires the user to select a source in Firefox. See [PRIVACY.md](PRIVACY.md) for retention, diagnostics and the remaining verification.
+
+## Testing
+
+Requires Node.js 22+. Run all regression scripts individually:
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-xpi.ps1
+Get-ChildItem scripts -Filter 'test-*.mjs' | ForEach-Object { node $_.FullName; if ($LASTEXITCODE -ne 0) { throw "Test failed: $_" } }
 ```
 
-Das Skript erzeugt `firefox-volume-booster.xpi` aus Manifest, Skripten, Popup, Icons und dem Capture-Modul.
+## Reproducible unsigned build
 
-## Tests
+Requires Python 3.9+ (standard library only):
 
-```powershell
-Get-ChildItem scripts -Filter *.mjs | ForEach-Object { node $_.FullName }
+```sh
+python scripts/build_xpi.py
 ```
 
-Die letzten Änderungen stehen in [CHANGELOG-1.8.51.md](CHANGELOG-1.8.51.md) und [CHANGELOG-1.8.50.md](CHANGELOG-1.8.50.md).
+The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads the version from the manifest, refuses overwrites and uses the explicit `build-files.json` allowlist. Identical source bytes produce identical unsigned packages. Signing is a separate step. Versioned packages are generated from source; obsolete tracked XPIs are removed from the current tree.
+
+## Release status and licensing
+
+Version 1.8.52 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
