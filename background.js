@@ -69,7 +69,7 @@ function resolveVolumeForDomain(store, hostname) {
   };
 }
 
-async function getSettings(hostname) {
+async function getSettings(hostname, tabId = null) {
   const data = await browser.storage.local.get([
     "globalVolume",
     "useLimiter",
@@ -98,9 +98,7 @@ async function getSettings(hostname) {
       ...data.tabCapture
     },
     tabShare: {
-      active: tabShareActive,
-      tabId: tabShareTargetTabId,
-      lastError: tabShareLastError
+      active: Number.isInteger(tabId) && tabShareActive && tabId === tabShareTargetTabId
     }
   };
 }
@@ -126,7 +124,7 @@ async function broadcastShareSettings(tabId = tabShareTargetTabId) {
   try {
     const tab = await browser.tabs.get(tabId);
     const host = tab.url ? safeHostname(tab.url) : null;
-    const tabSettings = await getSettings(host);
+    const tabSettings = await getSettings(host, tabId);
     await broadcastTabMessage(tabId, {
       action: "settingsChanged",
       settings: tabSettings
@@ -189,7 +187,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
   switch (message.action) {
     case "getSettings": {
       const hostname = sender.tab?.url ? safeHostname(sender.tab.url) : null;
-      return getSettings(hostname);
+      return getSettings(hostname, tabId);
     }
     case "startTabCapture":
       if (!tabId) return { active: false, reason: "no-tab" };
@@ -265,7 +263,7 @@ browser.storage.onChanged.addListener((changes, area) => {
     for (const tab of tabs) {
       if (!tab.id) continue;
       const hostname = tab.url ? safeHostname(tab.url) : null;
-      void getSettings(hostname).then((tabSettings) => {
+      void getSettings(hostname, tab.id).then((tabSettings) => {
         void broadcastTabMessage(tab.id, {
           action: "settingsChanged",
           settings: tabSettings,
