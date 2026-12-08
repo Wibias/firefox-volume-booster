@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="Volume Booster">
+  <rect width="96" height="96" rx="20" fill="#1b1a22"/>
+  <path fill="#fff" d="M22 36h14l18-14v52L36 60H22z"/>
+  <path fill="none" stroke="#a5b4fc" stroke-width="6" stroke-linecap="round" d="M62 34c8 8 8 20 0 28"/>
+  <path fill="none" stroke="#818cf8" stroke-width="6" stroke-linecap="round" d="M74 24c14 14 14 34 0 48"/>
+</svg>

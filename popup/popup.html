@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="popup.css" />
+    <script defer src="../lib/debug.js"></script>
+    <script defer src="../lib/domain.js"></script>
+    <script defer src="popup.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Safe Volume Booster</h1>
+      <p class="subtitle">MSE/DASH-kompatibel</p>
+    </header>
+
+    <section class="panel">
+      <div class="row">
+        <label for="volume">Lautstärke</label>
+        <output id="volume-label">100%</output>
+      </div>
+      <input id="volume" type="range" min="0" max="500" step="5" value="100" />
+      <input id="volume-number" type="number" min="0" max="500" step="5" value="100" />
+      <span class="suffix">%</span>
+    </section>
+
+    <section class="panel">
+      <p id="volume-scope" class="hint">Lautstärke pro Domain.</p>
+
+      <label class="checkbox">
+        <input id="use-global" type="checkbox" />
+        <span>Globalen Standard nutzen (statt eigener Einstellung für <strong id="hostname">—</strong>)</span>
+      </label>
+
+      <label class="checkbox">
+        <input id="limiter" type="checkbox" />
+        <span>Peak-Limiter (nur bei Verzerrung, macht hohe Boost-Stufen ähnlicher)</span>
+      </label>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Tab-Capture (optional)</h2>
+      <label class="checkbox">
+        <input id="tab-capture-enabled" type="checkbox" />
+        <span>Tab-Capture-Fallback aktivieren</span>
+      </label>
+
+      <label class="radio">
+        <input type="radio" name="tab-capture-mode" value="fallback" checked />
+        <span>Nur als Fallback, wenn direkter Boost scheitert</span>
+      </label>
+      <label class="radio">
+        <input type="radio" name="tab-capture-mode" value="always" />
+        <span>Immer Tab-Capture nutzen (ab &gt;100%)</span>
+      </label>
+
+      <p id="tab-capture-status" class="hint">
+        Firefox has no tab audio. Netflix boosts in the player. Reload the tab after an update.
+      </p>
+      <button id="open-tab-share" type="button" class="secondary-btn">Share tab (rarely works on Firefox)</button>
+    </section>
+
+    <section class="panel">
+      <label class="checkbox">
+        <input id="debug-enabled" type="checkbox" />
+        <span>Debug-Logging (Browser-Konsole F12)</span>
+      </label>
+      <p class="hint">
+        Zeigt in der Konsole der <strong>Video-Seite</strong>, warum Boost verbindet oder übersprungen wird.
+      </p>
+      <button id="debug-snapshot" type="button" class="secondary-btn">Diagnose abrufen</button>
+      <pre id="debug-output" class="debug-output hidden"></pre>
+    </section>
+
+    <section class="panel info">
+      <p id="status">Bereit.</p>
+      <p class="hint">
+        Nach Update: YouTube-Tab neu laden. Firefox 135+ nötig. Boost über YouTube-Audio-Pfad (kein zweites Web-Audio mehr).
+      </p>
+    </section>
+
+    <footer>
+      <button id="reset" type="button">Auf 100% zurücksetzen</button>
+    </footer>
+  </body>
+</html>

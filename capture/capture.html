@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Safe Volume Booster — Tab-Share</title>
+    <link rel="stylesheet" href="capture.css" />
+    <script defer src="../lib/debug.js"></script>
+    <script defer src="../lib/domain.js"></script>
+    <script defer src="capture.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Share-Tab Boost</h1>
+      <p class="subtitle">For DRM sites such as Netflix. Firefox has no tabCapture API.</p>
+    </header>
+
+    <section class="panel">
+      <p id="target-line" class="hint">No target tab.</p>
+      <p id="status">Click Start, pick the video tab, and enable tab audio.</p>
+      <p id="gain-line" class="hint">Gain: 100%</p>
+    </section>
+
+    <section class="panel steps">
+      <p>1. Keep this page open.</p>
+      <p>2. Share the Netflix / DRM tab — not a window or the whole screen.</p>
+      <p>3. Enable tab audio. Do not mute the Netflix tab speaker icon.</p>
+    </section>
+
+    <footer>
+      <button id="start" type="button">Start share</button>
+      <button id="stop" type="button" class="secondary" disabled>Stop</button>
+    </footer>
+
+    <video id="preview" autoplay playsinline muted hidden></video>
+  </body>
+</html>
