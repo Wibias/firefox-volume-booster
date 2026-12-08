@@ -8,7 +8,7 @@
 
 const EXT_SOURCE = "safe-volume-booster";
 const PAGE_SOURCE = "safe-volume-booster-page";
-const EXT_VERSION = "1.8.51";
+const EXT_VERSION = "1.8.52";
 
 let settings = {
   volume: 100,
