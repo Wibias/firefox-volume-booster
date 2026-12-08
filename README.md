@@ -1,37 +1,47 @@
 # Safe Volume Booster
 
-Firefox-Erweiterung für laute, MSE/DASH-kompatible Lautstärkeregelung pro Tab und Domain.
+A Firefox extension for per-domain and global media-volume control, including Web Audio amplification for supported players.
 
-## Funktionen
+[Deutsch](README.de.md) | [Privacy](PRIVACY.md) | [Security](SECURITY.md) | [Changelog](CHANGELOG.md)
 
-- Lautstärke pro Domain oder als globaler Standard, bis 500 %.
-- Kompatibel mit Media Source Extensions (MSE) und DASH-Playern.
-- Optionales Abgreifen des Tab-Audios über `getDisplayMedia`, wenn die normale Verstärkung nicht greift.
-- Keine Änderung an der Signatur bestehender Webseiten; die Verstärkung läuft über einen kontrollierten Audio-Graphen.
+## Features
 
-## Private Fenster
+- Per-domain or global volume settings, up to 500%.
+- Optional audio limiter.
+- Media-player integration for supported MSE/DASH and other HTML media.
+- An optional Firefox display-sharing path for cases where ordinary amplification is unavailable.
+- Local diagnostics for troubleshooting audio routing.
 
-Die öffentliche Release-Kandidatenversion ist in privaten Firefox-Fenstern nicht verfügbar. Damit wird eine Vermischung von privaten und normalen Browserdaten im gemeinsamen Erweiterungsspeicher verhindert. Unterstützung für private Fenster setzt eine gesondert geprüfte Speichertrennung voraus.
+High amplification can cause clipping, uncomfortable listening levels or damage to hearing and equipment. Start at a low volume. Compatibility with every player or protected media source is not guaranteed. Firefox determines the capture source; choose the intended source explicitly and stop sharing when finished.
 
-## Installation
+## Installation and development
 
-- Zum Testen: `about:debugging#/runtime/this-firefox` öffnen, **Temporäres Add-on laden** und die `manifest.json` auswählen.
-- Für eine dauerhafte Installation das XPI signieren lassen.
+Requires Firefox 135 or later. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. A permanent installation in standard Firefox requires signing.
 
-## Reproduzierbarer XPI-Build
+The existing extension ID is retained: `safe-volume-booster@magenta-compatible.local`. Existing open pages may need a manual reload after an update.
 
-Voraussetzung: Python 3.9 oder neuer, keine zusätzlichen Python-Pakete.
+## Permissions and privacy
+
+Website and frame access lets the extension find and process media on arbitrary supported sites. Storage retains volume preferences; tab and navigation APIs support per-site routing and capture. Display sharing requires the user to select a source in Firefox. See [PRIVACY.md](PRIVACY.md) for retention, diagnostics and the remaining verification.
+
+## Testing
+
+Requires Node.js 22+. Run all regression scripts individually:
+
+```powershell
+Get-ChildItem scripts -Filter 'test-*.mjs' | ForEach-Object { node $_.FullName; if ($LASTEXITCODE -ne 0) { throw "Test failed: $_" } }
+```
+
+## Reproducible unsigned build
+
+Requires Python 3.9+ (standard library only):
 
 ```sh
 python scripts/build_xpi.py
 ```
 
-Das Paket und seine SHA-256-Prüfsumme werden unter `dist/firefox-volume-booster-<version>.xpi` und `dist/firefox-volume-booster-<version>.xpi.sha256` erzeugt. Die Version stammt aus dem Manifest; vorhandene Dateien werden nicht überschrieben. `build-files.json` definiert explizit alle Paketdateien. Bei neuen Laufzeitdateien oder einer ausgewählten Projektlizenz muss die Liste aktualisiert werden. Der Build ist unsigniert und kein veröffentlichter Release. Identische Eingabedateien erzeugen identische ZIP-Bytes; die Firefox-Signierung ist ein separater Schritt.
+The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads the version from the manifest, refuses overwrites and uses the explicit `build-files.json` allowlist. Identical source bytes produce identical unsigned packages. Signing is a separate step. The existing tracked XPI is not a build of these unreleased changes.
 
-## Tests
+## Release status and licensing
 
-```powershell
-Get-ChildItem scripts -Filter *.mjs | ForEach-Object { node $_.FullName }
-```
-
-Die letzten Änderungen stehen in [CHANGELOG-1.8.51.md](CHANGELOG-1.8.51.md) und [CHANGELOG-1.8.50.md](CHANGELOG-1.8.50.md).
+This branch is a release candidate, not an approved public release. Native CI, packaged browser testing, and final security, privacy and license review are outstanding. A license for the original project code has not been selected. Do not assume permission to redistribute that code.
