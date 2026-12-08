@@ -136,6 +136,7 @@ async function loadTarget() {
   targetTabId = Number.isInteger(target?.tabId) ? target.tabId : null;
   targetHostname = typeof target?.hostname === "string" ? target.hostname : "";
   targetEl.textContent = targetHostname ? `Target: ${targetHostname}` : "Target unavailable";
+  if (!stream && !shareStarting) setButtons(false);
   return targetTabId;
 }
 
