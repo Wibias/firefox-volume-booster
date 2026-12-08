@@ -70,7 +70,7 @@ function resolveVolumeForDomain(store, hostname) {
 
 async function readSettingsSnapshot() {
   await ensureShareState();
-  return browser.storage.local.get([
+  const data = await browser.storage.local.get([
     "globalVolume",
     "useLimiter",
     "maxVolume",
@@ -79,12 +79,11 @@ async function readSettingsSnapshot() {
     "sites",
     "tabCapture"
   ]);
-
+  return { data, store: loadDomainStore(data) };
 }
 
 async function getSettings(hostname, tabId = null, snapshot = null) {
-  const data = snapshot ?? await readSettingsSnapshot();
-  const store = loadDomainStore(data);
+  const { data, store } = snapshot ?? await readSettingsSnapshot();
   const resolved = resolveVolumeForDomain(store, hostname);
   const domain = normalizeDomain(hostname);
 
