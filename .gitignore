@@ -1,3 +1,9 @@
 Thumbs.db
 .DS_Store
 *.log
+
+# Generated unsigned packages and checksums (existing tracked XPIs are retained)
+*.xpi
+*.xpi.sha256
+__pycache__/
+*.pyc
