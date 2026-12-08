@@ -1,0 +1,26 @@
+name: Mozilla validation
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build exact package inputs
+        run: |
+          python3 scripts/build_xpi.py --output-dir "${RUNNER_TEMP}/mozilla-xpi"
+          mkdir -p "${RUNNER_TEMP}/mozilla-source"
+          unzip -q "${RUNNER_TEMP}"/mozilla-xpi/*.xpi -d "${RUNNER_TEMP}/mozilla-source"
+      - name: Run Mozilla web-ext lint
+        run: npx --yes web-ext@10.8.0 lint --source-dir "${RUNNER_TEMP}/mozilla-source"
+      - name: Native Firefox smoke test
+        run: |
+          firefox --version
+          geckodriver --version
+          python3 scripts/test_firefox_smoke.py "${RUNNER_TEMP}"/mozilla-xpi/*.xpi
