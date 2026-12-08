@@ -28,8 +28,7 @@ function mergeLegacySites(domains, legacySites, maxVolume) {
   }
 }
 
-async function loadDomainStore() {
-  const data = await browser.storage.local.get(["globalVolume", "maxVolume", "domains", "sites"]);
+function loadDomainStore(data) {
   const maxVolume = data.maxVolume ?? DEFAULTS.maxVolume;
   const globalVolume = clampVolume(data.globalVolume ?? DEFAULTS.globalVolume, maxVolume);
   const domains = canonicalizeDomainStore(data.domains, maxVolume, globalVolume);
@@ -69,9 +68,9 @@ function resolveVolumeForDomain(store, hostname) {
   };
 }
 
-async function getSettings(hostname, tabId = null) {
+async function readSettingsSnapshot() {
   await ensureShareState();
-  const data = await browser.storage.local.get([
+  return browser.storage.local.get([
     "globalVolume",
     "useLimiter",
     "maxVolume",
@@ -81,7 +80,11 @@ async function getSettings(hostname, tabId = null) {
     "tabCapture"
   ]);
 
-  const store = await loadDomainStore();
+}
+
+async function getSettings(hostname, tabId = null, snapshot = null) {
+  const data = snapshot ?? await readSettingsSnapshot();
+  const store = loadDomainStore(data);
   const resolved = resolveVolumeForDomain(store, hostname);
   const domain = normalizeDomain(hostname);
 
@@ -343,11 +346,11 @@ browser.storage.onChanged.addListener((changes, area) => {
     return;
   }
 
-  browser.tabs.query({}).then((tabs) => {
+  Promise.all([browser.tabs.query({}), readSettingsSnapshot()]).then(([tabs, snapshot]) => {
     for (const tab of tabs) {
       if (!tab.id) continue;
       const hostname = tab.url ? safeHostname(tab.url) : null;
-      void getSettings(hostname, tab.id).then((tabSettings) => {
+      void getSettings(hostname, tab.id, snapshot).then((tabSettings) => {
         void broadcastTabMessage(tab.id, {
           action: "settingsChanged",
           settings: tabSettings,
@@ -358,7 +361,7 @@ browser.storage.onChanged.addListener((changes, area) => {
     if (tabShareTargetTabId) {
       void browser.tabs.get(tabShareTargetTabId).then((tab) => {
         const host = tab.url ? safeHostname(tab.url) : null;
-        return getSettings(host).then((tabSettings) => notifyCapturePage(tabSettings));
+        return getSettings(host, tab.id, snapshot).then((tabSettings) => notifyCapturePage(tabSettings));
       }).catch(() => {});
     }
   });
