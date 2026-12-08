@@ -297,23 +297,5 @@ function safeHostname(url) {
   }
 }
 
-const DRM_TAB_MATCHES = [
-  "*://*.netflix.com/*",
-  "*://*.disneyplus.com/*",
-  "*://*.primevideo.com/*",
-  "*://*.amazon.com/*",
-  "*://*.hulu.com/*",
-  "*://*.max.com/*",
-  "*://*.hbomax.com/*",
-  "*://*.paramountplus.com/*",
-  "*://*.peacocktv.com/*",
-  "*://*.apple.com/*"
-];
-
-browser.runtime.onInstalled.addListener(() => {
-  void browser.tabs.query({ url: DRM_TAB_MATCHES }).then((tabs) => {
-    for (const tab of tabs) {
-      if (tab.id) void browser.tabs.reload(tab.id);
-    }
-  });
-});
+// Existing documents keep their current script lifecycle after an update.
+// The user may reload a page explicitly to activate updated content scripts.
