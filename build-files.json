@@ -1,6 +1,7 @@
 {
   "slug": "firefox-volume-booster",
   "files": [
+    "LICENSE",
     "background.js",
     "capture/capture.css",
     "capture/capture.html",
