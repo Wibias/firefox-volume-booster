@@ -10,7 +10,7 @@ function setup(host='www.tiktok.com') {
   const ctx=vm.createContext({console, setTimeout, clearTimeout, URL, host});
   vm.runInContext(`
   const messages=[], media=[], contexts=[], claims=new WeakMap();
-  let suspendNew=false;
+  let suspendNew=false, fullMediaScans=0;
   class Target {
     constructor(){this.listeners=new Map()}
     addEventListener(type,fn){if(!this.listeners.has(type))this.listeners.set(type,[]);this.listeners.get(type).push(fn)}
@@ -38,7 +38,7 @@ function setup(host='www.tiktok.com') {
     resume(){this.resumeCalls++;if(this.state==='running')return Promise.resolve();return new Promise(r=>this.release=()=>{this.state='running';r()})}
     close(){this.closed++;this.state='closed';return Promise.resolve()}
   }
-  const document=new Target();document.documentElement={};document.querySelectorAll=q=>q==='*'?[]:media.filter(e=>e.isConnected);
+  const document=new Target();document.documentElement={};document.querySelectorAll=q=>{fullMediaScans++; return q==='*'?[]:media.filter(e=>e.isConnected)};
   const history={pushState(){},replaceState(){}};
   const location={hostname:host,origin:'https://'+host,href:'https://'+host+'/feed',pathname:'/feed'};
   const window=globalThis;window.top=window;const windowEvents=new Target();window.addEventListener=windowEvents.addEventListener.bind(windowEvents);
@@ -82,4 +82,19 @@ function setup(host='www.tiktok.com') {
  assert.equal(t.run('contexts.length'),1);assert.equal(t.run('claims.has(v)'),false);assert.equal(t.run('contexts[0].resumeCalls'),1);
  t.run('contexts[0].release(); apply()');await t.flush();assert.equal(t.run('claims.has(v)'),true);
  console.log('PASS fallback route also waits without blocking or duplicate contexts');
+}
+
+{
+ const t=setup('www.tiktok.com');
+ t.run('const v=new HTMLMediaElement(); config(100); for(let i=0;i<20;i++){ apply(); event("playing",v); }');
+ await t.flush();
+ assert.equal(t.run('fullMediaScans'),0,'neutral new pages must not scan media or create a graph');
+ assert.equal(t.run('contexts.length'),0);
+ t.run('config(200)');
+ await t.flush();
+ assert.equal(t.run('claims.has(v)'),true,'the user can still boost on an already-open page');
+ t.run('config(100)');
+ await t.flush();
+ assert.equal(t.run('v.volume'),.23,'reset keeps original player volume');
+ console.log('PASS neutral startup skips scans; enable and reset still route audio');
 }
