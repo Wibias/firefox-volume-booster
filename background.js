@@ -157,7 +157,9 @@ function ensureShareState() {
       const target = stored[SHARE_TARGET_KEY];
       if (!Number.isInteger(target?.tabId)) return;
       const capture = await findCaptureTab();
-      if (!capture?.id) {
+      let boundTab;
+      try { boundTab = await browser.tabs.get(target.tabId); } catch {}
+      if (!capture?.id || !boundTab || boundTab.incognito || safeHostname(boundTab.url) !== target.hostname) {
         await browser.storage.session.remove(SHARE_TARGET_KEY);
         return;
       }
@@ -188,10 +190,14 @@ async function clearShareTarget() {
   if (previous !== null) await broadcastShareSettings(previous);
 }
 
+function serializeShare(operation) {
+  const result = shareOpenQueue.then(operation);
+  shareOpenQueue = result.catch(() => {});
+  return result;
+}
+
 function openTabShareWindow(tab) {
-  const operation = shareOpenQueue.then(() => openTabShareWindowLocked(tab));
-  shareOpenQueue = operation.catch(() => {});
-  return operation;
+  return serializeShare(() => openTabShareWindowLocked(tab));
 }
 
 async function openTabShareWindowLocked(tab) {
@@ -280,7 +286,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
       if (!id) return { ok: false, reason: "no-tab" };
       return browser.tabs.get(id).then((tab) => openTabShareWindow(tab));
     }
-    case "tabShareStarted": return ensureShareState().then(async () => {
+    case "tabShareStarted": return serializeShare(async () => {
+      await ensureShareState();
       if (!isCapturePage || !Number.isInteger(message.tabId) || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = true;
       tabShareLastError = null;
@@ -290,14 +297,16 @@ browser.runtime.onMessage.addListener((message, sender) => {
       void unmuteShareTarget(tabShareTargetTabId).then(() => broadcastShareSettings());
       return { ok: true };
     });
-    case "tabShareStopped": return ensureShareState().then(async () => {
+    case "tabShareStopped": return serializeShare(async () => {
+      await ensureShareState();
       if (!isCapturePage || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = false;
       await persistShareActive();
       void broadcastShareSettings();
       return { ok: true };
     });
-    case "tabShareFailed": return ensureShareState().then(async () => {
+    case "tabShareFailed": return serializeShare(async () => {
+      await ensureShareState();
       if (!isCapturePage || message.tabId !== tabShareTargetTabId) return { ok: false };
       tabShareActive = false;
       tabShareLastError = message.error ?? "unknown";
@@ -357,14 +366,28 @@ browser.storage.onChanged.addListener((changes, area) => {
 
 browser.tabs.onRemoved.addListener((tabId) => {
   void stopTabCapture(tabId);
-  void ensureShareState().then(() => {
+  void serializeShare(async () => {
+    await ensureShareState();
     if (tabId === tabShareTargetTabId) return clearShareTarget();
   }).catch(() => {});
 });
 
 browser.windows?.onRemoved?.addListener(windowId => {
-  void ensureShareState().then(() => {
+  void serializeShare(async () => {
+    await ensureShareState();
     if (windowId === tabShareWindowId) return clearShareTarget();
+  }).catch(() => {});
+});
+
+browser.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+  if (!changeInfo.url) return;
+  void serializeShare(async () => {
+    await ensureShareState();
+    if (tabId !== tabShareTargetTabId) return;
+    const stored = await browser.storage.session.get(SHARE_TARGET_KEY);
+    if (safeHostname(changeInfo.url) !== stored[SHARE_TARGET_KEY]?.hostname) {
+      await clearShareTarget();
+    }
   }).catch(() => {});
 });
 
