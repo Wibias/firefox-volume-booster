@@ -8,7 +8,6 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-import uuid
 import zipfile
 
 
@@ -17,7 +16,6 @@ def run(xpi):
         manifest = json.loads(z.read("manifest.json"))
     addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
     page = manifest["action"]["default_popup"]
-    origin = "moz-extension://" + str(uuid.uuid4())
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -27,13 +25,16 @@ def run(xpi):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(base + path, data=data, method=method,
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=60) as response:
-            result = json.load(response)["value"]
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:
+                result = json.load(response)["value"]
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(f"WebDriver {method} {path}: {error.read().decode(errors='replace')}") from error
         return result
 
     with tempfile.TemporaryFile(mode="w+b") as log:
         driver = subprocess.Popen(
-            ["geckodriver", "--host", "127.0.0.1", "--port", str(port)],
+            ["geckodriver", "--host", "127.0.0.1", "--port", str(port), "--allow-system-access"],
             stdout=log, stderr=subprocess.STDOUT)
         session = None
         try:
@@ -51,7 +52,6 @@ def run(xpi):
                 "moz:firefoxOptions": {
                     "args": ["-headless"],
                     "prefs": {
-                        "extensions.webextensions.uuids": json.dumps({addon_id: origin.split("://")[1]}),
                         "browser.startup.homepage": "about:blank",
                         "browser.startup.page": 0,
                     },
@@ -63,7 +63,19 @@ def run(xpi):
                                 {"path": str(xpi.resolve()), "temporary": True})
             if installed != addon_id:
                 raise AssertionError(f"Unexpected installed add-on ID: {installed!r}")
-            request("POST", session + "/url", {"url": origin + "/" + page})
+            # Resolve the real installed extension URL through Firefox itself.
+            # Privileged inspection is limited to this disposable, loopback-only browser.
+            request("POST", session + "/moz/context", {"context": "chrome"})
+            try:
+                url = request("POST", session + "/execute/sync", {
+                    "script": "return WebExtensionPolicy.getByID(arguments[0]).getURL(arguments[1]);",
+                    "args": [addon_id, page],
+                })
+            finally:
+                request("POST", session + "/moz/context", {"context": "content"})
+            if not isinstance(url, str) or not url.startswith("moz-extension://"):
+                raise AssertionError("Firefox did not resolve the installed popup URL")
+            request("POST", session + "/url", {"url": url})
             result = request("POST", session + "/execute/async", {"script": """
                 const done = arguments[arguments.length - 1];
                 (async () => {
