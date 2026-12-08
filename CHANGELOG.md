@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.52 (release candidate)
 
 - Reuse one settings snapshot and normalized domain store for all tabs during a settings broadcast.
 - Require an explicit display-sharing start and prevent concurrent capture prompts.
@@ -13,7 +13,7 @@
 - Disable private-window execution pending verified storage isolation.
 - Add reproducible unsigned builds, regression CI, English documentation and draft privacy/security information.
 
-These changes are not yet packaged or released.
+Native CI and reproducible unsigned builds are required for this candidate. Live Firefox validation and signing remain outstanding.
 
 ## 1.8.51
 
