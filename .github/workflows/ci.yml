@@ -10,7 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: node --version
       - run: for file in scripts/test-*.mjs; do node "$file" || exit 1; done
       - name: Verify reproducible unsigned package
@@ -20,3 +22,12 @@ jobs:
           diff -r "${RUNNER_TEMP}/xpi-first" "${RUNNER_TEMP}/xpi-second"
           cd "${RUNNER_TEMP}/xpi-first"
           sha256sum --check *.xpi.sha256
+      - name: Record tested source revision
+        run: git rev-parse HEAD > "${RUNNER_TEMP}/xpi-first/SOURCE_COMMIT.txt"
+      - name: Upload unsigned verification package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unsigned-xpi-${{ github.sha }}
+          path: ${{ runner.temp }}/xpi-first/
+          if-no-files-found: error
+          retention-days: 7
