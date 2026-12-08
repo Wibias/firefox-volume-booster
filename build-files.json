@@ -1,0 +1,23 @@
+{
+  "slug": "firefox-volume-booster",
+  "files": [
+    "background.js",
+    "capture/capture.css",
+    "capture/capture.html",
+    "capture/capture.js",
+    "content.js",
+    "icons/icon-48.png",
+    "icons/icon-96.png",
+    "icons/icon.svg",
+    "lib/debug.js",
+    "lib/domain.js",
+    "lib/tab-capture.js",
+    "lib/tab-messaging.js",
+    "manifest.json",
+    "page-boost.js",
+    "page-hook.js",
+    "popup/popup.css",
+    "popup/popup.html",
+    "popup/popup.js"
+  ]
+}
