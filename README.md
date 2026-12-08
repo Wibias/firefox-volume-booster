@@ -40,8 +40,8 @@ Requires Python 3.9+ (standard library only):
 python scripts/build_xpi.py
 ```
 
-The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads the version from the manifest, refuses overwrites and uses the explicit `build-files.json` allowlist. Identical source bytes produce identical unsigned packages. Signing is a separate step. The existing tracked XPI is not a build of these unreleased changes.
+The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads the version from the manifest, refuses overwrites and uses the explicit `build-files.json` allowlist. Identical source bytes produce identical unsigned packages. Signing is a separate step. Versioned packages are generated from source; obsolete tracked XPIs are removed from the current tree.
 
 ## Release status and licensing
 
-This branch is a release candidate, not an approved public release. Native CI, packaged browser testing, and final security, privacy and license review are outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 1.8.52 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
