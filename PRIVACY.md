@@ -18,6 +18,14 @@ Adjust or reset domain volume settings in the popup. Stop an active share using 
 
 The release candidate explicitly declares `incognito: not_allowed` in its manifest. Private-window execution is disabled because isolation of shared extension storage has not been verified. This is a release scope limitation, not a claim that the extension supports private browsing safely.
 
+## Supported Firefox versions
+
+Firefox Desktop 142 or later. Android compatibility is not declared or tested.
+
+## Manifest data declaration
+
+The manifest declares no data collection/transmission (`required: ["none"]`). This is based on the source review of local processing of volume settings and media; it does not mean the extension never accesses local personal information. A packaged network-traffic test is still required.
+
 ## Release verification still required
 
 Verify the packaged code and live traffic, capture cleanup, target-state retention, private-window handling and the manifest data declaration. Test compatibility with other media extensions. No developer analytics or media upload service has been identified in the reviewed paths, but that is not a completed full-code or network audit.
