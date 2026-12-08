@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 const source = readFileSync(new URL("../capture/capture.js", import.meta.url), "utf8");
 
-function environment() {
+function environment(options = {}) {
   const elements = new Map();
   const element = id => {
     if (!elements.has(id)) elements.set(id, { textContent: "", disabled: false, srcObject: null, addEventListener() {} });
@@ -15,22 +15,24 @@ function environment() {
   const track = { stop() { calls.stopped++; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   let timer;
+  let target = options.target === undefined ? {tabId: 42, hostname: "example.test"} : options.target;
+  let storageListener;
   const ctx = vm.createContext({
     document: { getElementById: element, addEventListener() {} },
     navigator: { userActivation: { isActive: true }, mediaDevices: {
       getSupportedConstraints: () => ({}),
-      getDisplayMedia: async () => { calls.captures++; return stream; }
+      getDisplayMedia: async () => { calls.captures++; if (options.closeWhilePicking) target = null; return stream; }
     }},
     AudioContext: class { constructor() { throw new Error("graph setup failed"); } },
-    browser: { storage: { local: { get: async () => ({}) }, onChanged: { addListener() {} } },
-      runtime: { sendMessage: async message => { calls.messages.push(message); }, onMessage: { addListener() {} } } },
+    browser: { storage: { session: { get: async () => ({tabShareTarget: target}) }, onChanged: { addListener(fn) { storageListener = fn; } } },
+      runtime: { sendMessage: async message => { calls.messages.push(message); return {ok: true, volume:100}; }, onMessage: { addListener() {} } } },
     debugLog() {},
     setInterval(fn) { timer = fn; return 1; },
     clearInterval() {},
     console
   });
   vm.runInContext(source, ctx);
-  return { ctx, calls, element, stream, run: expr => vm.runInContext(expr, ctx), timer: () => timer };
+  return { ctx, calls, element, stream, run: expr => vm.runInContext(expr, ctx), timer: () => timer, removeTarget: () => { target = null; storageListener({tabShareTarget:{oldValue:{tabId:42}}}, "session"); } };
 }
 
 test("capture opens only after explicit start and cleans up setup failure", async () => {
@@ -57,4 +59,34 @@ test("closed audio context ends capture without another permission prompt", asyn
   assert.equal(e.calls.stopped, 1);
   assert.equal(e.run("stream"), null);
   assert.ok(e.calls.messages.some(m => m.action === "tabShareStopped"));
+});
+
+test("missing target never starts the display picker", async () => {
+  const e = environment({target:null});
+  await new Promise(resolve => setImmediate(resolve));
+  await e.run("startShare()");
+  assert.equal(e.calls.captures,0);
+  assert.equal(e.element("start").disabled,true);
+});
+
+test("target closure while the picker is pending releases acquired tracks", async () => {
+  const e = environment({closeWhilePicking:true});
+  await new Promise(resolve => setImmediate(resolve));
+  await e.run("startShare()");
+  assert.equal(e.calls.captures,1);
+  assert.equal(e.calls.stopped,1);
+  assert.equal(e.run("stream"),null);
+  assert.equal(e.element("start").disabled,true);
+});
+
+test("target removal ends a live capture", async () => {
+  const e = environment();
+  await new Promise(resolve => setImmediate(resolve));
+  e.ctx.fakeStream=e.stream;
+  e.run('stream=fakeStream; context={state:"running",close:async()=>{}};');
+  e.removeTarget();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(e.calls.stopped,1);
+  assert.equal(e.run("stream"),null);
+  assert.equal(e.run("targetTabId"),null);
 });
