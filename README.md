@@ -14,13 +14,15 @@ Firefox-Erweiterung für laute, MSE/DASH-kompatible Lautstärkeregelung pro Tab 
 - Zum Testen: `about:debugging#/runtime/this-firefox` öffnen, **Temporäres Add-on laden** und die `manifest.json` auswählen.
 - Für eine dauerhafte Installation das XPI signieren lassen.
 
-## Build
+## Reproduzierbarer XPI-Build
 
-```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\build-xpi.ps1
+Voraussetzung: Python 3.9 oder neuer, keine zusätzlichen Python-Pakete.
+
+```sh
+python scripts/build_xpi.py
 ```
 
-Das Skript erzeugt `firefox-volume-booster.xpi` aus Manifest, Skripten, Popup, Icons und dem Capture-Modul.
+Das Paket und seine SHA-256-Prüfsumme werden unter `dist/firefox-volume-booster-<version>.xpi` und `dist/firefox-volume-booster-<version>.xpi.sha256` erzeugt. Die Version stammt aus dem Manifest; vorhandene Dateien werden nicht überschrieben. `build-files.json` definiert explizit alle Paketdateien. Bei neuen Laufzeitdateien oder einer ausgewählten Projektlizenz muss die Liste aktualisiert werden. Der Build ist unsigniert und kein veröffentlichter Release. Identische Eingabedateien erzeugen identische ZIP-Bytes; die Firefox-Signierung ist ein separater Schritt.
 
 ## Tests
 
