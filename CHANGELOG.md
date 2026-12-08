@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.54 (release candidate)
+
+- Refresh the Safe Volume Booster icon with a blue speaker and amber sound wave.
+- Skip media scans on untouched pages at 100% with the limiter off. Keep the early hook and preserve the reset path after boosting.
+- Consolidate icon assets and historical per-version changelogs.
+
+Unsigned preview; not a new signed release.
+
 ## 1.8.53 (release candidate)
 
 - Require Firefox Desktop 142 or newer; Android support is not declared.
@@ -24,16 +32,10 @@ Native CI and reproducible unsigned builds are required for this candidate. Live
 
 ## 1.8.51
 
-Historical notes (original language): [CHANGELOG-1.8.51.md](CHANGELOG-1.8.51.md)
-
-
 - Remove unsupported Firefox manifest permission `tabCapture` (Chrome-specific API). Existing optional API feature detection and manual getDisplayMedia share code retained. Removed misleading instruction to check permissions when API is absent. No new permissions or storage changes.
 - The manual share path depends on browser audio-track support; not verified on native Firefox. Three existing Node test files and JS syntax checks passed, including a manifest regression assertion.
 
 ## 1.8.50
-
-Historical notes (original language): [CHANGELOG-1.8.50.md](CHANGELOG-1.8.50.md)
-
 
 Focused regression fix based on the TikTok playback report. No new permissions or extension ID changes.
 

@@ -7,7 +7,7 @@
  * - Proactively claims native <video>/<audio> when players don't (xvideos, etc.).
  */
 (() => {
-  if (window.__SVBHook && window.__SVBHook.version === "1.8.53") return;
+  if (window.__SVBHook && window.__SVBHook.version === "1.8.54") return;
 
   // Keep the lookup weak; native/page-owned audio graphs remain authoritative.
   // Never close a context simply because its element was temporarily detached.
@@ -55,7 +55,7 @@
   let sourceRouteCount = 0;
 
 const state = (window.__SVBHook = {
-  version: "1.8.53",
+  version: "1.8.54",
   boostGain: 1,
   useLimiter: false,
   interceptCount: 0,

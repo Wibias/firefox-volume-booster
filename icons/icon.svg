@@ -1,6 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="Volume Booster">
-  <rect width="96" height="96" rx="20" fill="#1b1a22"/>
-  <path fill="#fff" d="M22 36h14l18-14v52L36 60H22z"/>
-  <path fill="none" stroke="#a5b4fc" stroke-width="6" stroke-linecap="round" d="M62 34c8 8 8 20 0 28"/>
-  <path fill="none" stroke="#818cf8" stroke-width="6" stroke-linecap="round" d="M74 24c14 14 14 34 0 48"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <title>Safe Volume Booster</title>
+  <defs>
+    <linearGradient id="face" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#365CA5"/>
+      <stop offset=".78" stop-color="#233F77"/>
+      <stop offset="1" stop-color="#14264E"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="6" width="86" height="86" rx="22" fill="#14264E"/>
+  <rect x="5" y="4" width="86" height="86" rx="22" fill="url(#face)"/>
+  <rect x="6" y="5" width="84" height="84" rx="21" fill="none" stroke="#95AFF0" stroke-opacity=".62" stroke-width="2"/>
+  <path d="M24 37h10l13.2-10.7a2.8 2.8 0 0 1 4.6 2.2v39a2.8 2.8 0 0 1-4.6 2.2L34 59H24a4 4 0 0 1-4-4V41a4 4 0 0 1 4-4Z" fill="#F5F8FF"/>
+  <path d="M60 38c6 5.2 6 14.8 0 20" fill="none" stroke="#F5F8FF" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M69.5 29.5c11 9.7 11 27.3 0 37" fill="none" stroke="#FFD490" stroke-width="7" stroke-linecap="round"/>
 </svg>
