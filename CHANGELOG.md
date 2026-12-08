@@ -1,0 +1,40 @@
+# Changelog
+
+## Unreleased
+
+- Require an explicit display-sharing start and prevent concurrent capture prompts.
+- Release captured tracks after setup failures or loss of the intended target.
+- Keep capture target metadata in session storage; remove legacy persistent URLs and titles.
+- Validate capture command senders and serialize target state transitions.
+- Prevent silent retargeting and stop sharing after a target tab closes or changes domain.
+- Limit sharing state exposed to content scripts to the affected tab.
+- Stop automatically reloading streaming tabs on extension updates.
+- Disable private-window execution pending verified storage isolation.
+- Add reproducible unsigned builds, regression CI, English documentation and draft privacy/security information.
+
+These changes are not yet packaged or released.
+
+## 1.8.51
+
+Historical notes (original language): [CHANGELOG-1.8.51.md](CHANGELOG-1.8.51.md)
+
+
+- Remove unsupported Firefox manifest permission `tabCapture` (Chrome-specific API). Existing optional API feature detection and manual getDisplayMedia share code retained. Removed misleading instruction to check permissions when API is absent. No new permissions or storage changes.
+- The manual share path depends on browser audio-track support; not verified on native Firefox. Three existing Node test files and JS syntax checks passed, including a manifest regression assertion.
+
+## 1.8.50
+
+Historical notes (original language): [CHANGELOG-1.8.50.md](CHANGELOG-1.8.50.md)
+
+
+Focused regression fix based on the TikTok playback report. No new permissions or extension ID changes.
+
+- Serialize and coalesce apply passes across page events, configuration and SPA scans.
+- Delay proactive and fallback media-source claims until media is playing, unmuted, has current data, and its AudioContext is running.
+- Do not await potentially indefinitely pending AudioContext.resume() in the apply queue. Reuse pending contexts and resume operations.
+- Track hook and fallback ownership by media element. Preserve connected fallback graphs when a separate destination-hook route becomes active or an SPA detaches/reinserts media. Release only unclaimed contexts on detachment; drop detached graphs from the strong active registry.
+- Retry on playback/data/unmute events. Cancel playback wait timer once complete. Do not select MES fallback while DRM capture is awaiting context resume.
+
+Validation: three Node test scripts passed, including four new mock browser/audio routing scenarios. The new suite fails on 1.8.49 at its first regression assertion (muted preload creates a context). Native Firefox, actual TikTok playback and long-term memory use remain unverified. Existing source association / native audio resource behavior cannot be fully simulated by mocks. This change intentionally prioritizes preserving existing routes over aggressively closing their contexts.
+
+Install as an update to the existing signed extension after signing the XPI; reload existing TikTok tabs (or close and reopen) to clear old page-world wrappers.
