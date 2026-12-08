@@ -71,6 +71,7 @@ assert(gainNode.connections.join(",") === "limiter", `gain->limiter, got ${gainN
 assert(limiter.connections.join(",") === "destination", `limiter->destination, got ${limiter.connections}`);
 
 const background = fs.readFileSync(path.join(root, "background.js"), "utf8");
+assert(!/browser\.runtime\.onInstalled\.addListener[\s\S]*?browser\.tabs\.reload/.test(background), "install/update must not reload user tabs");
 const started = background.split("case \"tabShareStarted\":")[1]?.split("case \"")[0] ?? "";
 assert(started.includes("unmuteShareTarget"), "tabShareStarted must unmute the source tab");
 assert(!/tabs\.update\([^)]*muted:\s*true/.test(started), "tabShareStarted must not mute the source tab");
