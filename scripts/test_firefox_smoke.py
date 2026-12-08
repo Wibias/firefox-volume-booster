@@ -1,5 +1,6 @@
 """Temporary installation and extension-page smoke test in native Firefox."""
 import json
+import os
 import pathlib
 import socket
 import subprocess
@@ -35,7 +36,8 @@ def run(xpi):
     with tempfile.TemporaryFile(mode="w+b") as log:
         driver = subprocess.Popen(
             ["geckodriver", "--host", "127.0.0.1", "--port", str(port), "--allow-system-access"],
-            stdout=log, stderr=subprocess.STDOUT)
+            stdout=log, stderr=subprocess.STDOUT,
+            env={**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"})
         session = None
         try:
             for _ in range(100):

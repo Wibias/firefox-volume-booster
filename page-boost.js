@@ -931,8 +931,16 @@ effectiveOutputGain(boostGain) {
     } finally { applyRunning = false; }
   }
 
+  // Keep the early hook available for MSE players that build their graph
+  // before settings arrive. A neutral, untouched page does not need DOM
+  // scans or media claiming on every event. Once used, keep the normal
+  // path so resetting to 100% still restores managed graphs.
+  let hasProcessedAudio = false;
+
   async function runApplyPass(options = {}) {
     const { reason = "unknown" } = options;
+    if (!hasProcessedAudio && settings.volume === 100 && !settings.useLimiter) return;
+    hasProcessedAudio = true;
     if (isDrmHost() && settings.volume > 100) {
       const drm = await applyDrmCaptureStream(options.reason ?? "unknown");
       debugLog("apply", "drm-host-needs-tab-share", {
