@@ -15,8 +15,7 @@ let limiter = null;
 let currentGain = 1;
 let useLimiter = false;
 let targetTabId = null;
-let targetTitle = "";
-let targetUrl = "";
+let targetHostname = "";
 let keepAliveTimer = null;
 let shareStarting = false;
 
@@ -33,7 +32,7 @@ function setGainUi(volumePercent) {
 }
 
 function setButtons(active) {
-  startBtn.disabled = active;
+  startBtn.disabled = active || targetTabId === null;
   stopBtn.disabled = !active;
 }
 
@@ -88,7 +87,6 @@ function refreshLiveStatus(extra = "") {
   const { ctx, trackState, gain } = describeLiveState();
   if (trackState === "muted") {
     setStatus(`Captured audio is muted (${gain}%). Unmute the Netflix tab speaker icon.`);
-    void browser.runtime.sendMessage({ action: "unmuteShareTarget", tabId: targetTabId }).catch(() => {});
     return;
   }
   if (trackState === "ended") {
@@ -133,26 +131,22 @@ async function applySettings(settings) {
 }
 
 async function loadTarget() {
-  const data = await browser.storage.local.get(["tabShareTarget"]);
-  const target = data.tabShareTarget ?? {};
-  targetTabId = target.tabId ?? null;
-  targetTitle = target.title || "Video tab";
-  targetUrl = target.url || "";
-  const host = targetUrl ? (globalThis.normalizeDomain?.(new URL(targetUrl).hostname) ?? new URL(targetUrl).hostname) : "";
-  targetEl.textContent = host
-    ? `Target: ${host} — ${targetTitle}`
-    : `Target: ${targetTitle}`;
+  const data = await browser.storage.session.get("tabShareTarget");
+  const target = data.tabShareTarget;
+  targetTabId = Number.isInteger(target?.tabId) ? target.tabId : null;
+  targetHostname = typeof target?.hostname === "string" ? target.hostname : "";
+  targetEl.textContent = targetHostname ? `Target: ${targetHostname}` : "Target unavailable";
+  return targetTabId;
 }
 
 async function refreshGainFromTarget() {
-  if (!targetUrl) {
+  if (!targetHostname) {
     setGainUi(100);
     return;
   }
-  const hostname = globalThis.normalizeDomain?.(new URL(targetUrl).hostname) ?? new URL(targetUrl).hostname;
   const settings = await browser.runtime.sendMessage({
     action: "getSettingsForHost",
-    hostname
+    hostname: targetHostname
   });
   await applySettings(settings);
 }
@@ -191,8 +185,11 @@ async function startShare() {
   shareStarting = true;
   startBtn.disabled = true;
   try {
-    setStatus("Pick a tab or screen, and enable audio if Firefox shows it.");
+    const requestedTabId = targetTabId;
+    if (!Number.isInteger(requestedTabId)) throw new Error("Capture target is unavailable. Reopen Tab-Share.");
+    setStatus("Pick the intended tab or screen, and enable audio if Firefox shows it.");
     stream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions());
+    if (await loadTarget() !== requestedTabId) throw new Error("Capture target changed or closed.");
     const audioTracks = stream.getAudioTracks();
     if (!audioTracks.length) {
       await stopShare("Firefox has no tab audio. Close this window. Boost uses the player instead.");
@@ -241,10 +238,11 @@ async function startShare() {
     setButtons(true);
     startKeepAlive();
     refreshLiveStatus();
-    await browser.runtime.sendMessage({
+    const result = await browser.runtime.sendMessage({
       action: "tabShareStarted",
       tabId: targetTabId
-    }).catch(() => {});
+    });
+    if (!result?.ok) throw new Error("Capture target is no longer authorized.");
   } catch (error) {
     const text = String(error?.message || error);
     // AudioContext construction/resume or graph setup may fail after capture.
@@ -310,12 +308,19 @@ browser.runtime.onMessage.addListener((message) => {
 });
 
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local") return;
-  if (changes.globalVolume || changes.useLimiter || changes.domains || changes.sites || changes.tabShareTarget) {
-    void loadTarget().then(refreshGainFromTarget);
+  if (area === "session" && changes.tabShareTarget && !changes.tabShareTarget.newValue) {
+    void stopShare("Capture target closed. Reopen Tab-Share.").then(loadTarget).catch(() => {});
+    return;
+  }
+  if (area === "local" && (changes.globalVolume || changes.useLimiter || changes.domains || changes.sites)) {
+    void refreshGainFromTarget();
   }
 });
 
 void loadTarget().then(refreshGainFromTarget).then(() => {
-  setStatus("Click Start, pick a source, and enable audio if Firefox shows it.");
+  startBtn.disabled = targetTabId === null;
+  setStatus(targetTabId === null ? "Capture target unavailable. Reopen Tab-Share." : "Click Start, choose the intended source, and enable audio if Firefox shows it.");
+}).catch(() => {
+  startBtn.disabled = true;
+  setStatus("Capture target unavailable. Reopen Tab-Share.");
 });
