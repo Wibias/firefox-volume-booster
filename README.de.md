@@ -38,4 +38,4 @@ Das Paket und seine SHA-256-Prüfsumme werden unter `dist/firefox-volume-booster
 Get-ChildItem scripts -Filter *.mjs | ForEach-Object { node $_.FullName }
 ```
 
-Die letzten Änderungen stehen in [CHANGELOG-1.8.51.md](CHANGELOG-1.8.51.md) und [CHANGELOG-1.8.50.md](CHANGELOG-1.8.50.md).
+Die Versionshistorie steht in [CHANGELOG.md](CHANGELOG.md).

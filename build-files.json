@@ -7,8 +7,6 @@
     "capture/capture.html",
     "capture/capture.js",
     "content.js",
-    "icons/icon-48.png",
-    "icons/icon-96.png",
     "icons/icon.svg",
     "lib/debug.js",
     "lib/domain.js",
