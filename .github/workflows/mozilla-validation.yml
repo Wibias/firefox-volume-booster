@@ -19,3 +19,8 @@ jobs:
           unzip -q "${RUNNER_TEMP}"/mozilla-xpi/*.xpi -d "${RUNNER_TEMP}/mozilla-source"
       - name: Run Mozilla web-ext lint
         run: npx --yes web-ext@10.8.0 lint --source-dir "${RUNNER_TEMP}/mozilla-source"
+      - name: Native Firefox smoke test
+        run: |
+          firefox --version
+          geckodriver --version
+          python3 scripts/test_firefox_smoke.py "${RUNNER_TEMP}"/mozilla-xpi/*.xpi
