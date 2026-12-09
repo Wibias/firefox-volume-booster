@@ -8,7 +8,7 @@
 
 const EXT_SOURCE = "safe-volume-booster";
 const PAGE_SOURCE = "safe-volume-booster-page";
-const EXT_VERSION = "1.8.54";
+const EXT_VERSION = "1.9.0";
 
 let settings = {
   volume: 100,
@@ -335,6 +335,18 @@ browser.runtime.onMessage.addListener((message) => {
   if (message.action === "settingsChanged") {
     void refreshSettings(message.settings ?? null);
     return undefined;
+  }
+
+  if (message.action === "getBoostStatus") {
+    const playing = [...document.querySelectorAll("video,audio")].some(media =>
+      !media.paused && !media.ended && !media.muted && media.volume > 0 && media.readyState >= 2
+    );
+    const summary = lastApplySummary;
+    const matching = summary?.volume === settings.volume &&
+      Date.now() - Date.parse(summary.at) < 4000;
+    const knownPath = matching && summary.paths?.some(entry =>
+      /^(?:hook:(?:media-source-gain|destination-gain)|drm:capture-stream|page-audio:(?:connected|update-gain))$/.test(entry.path));
+    return Promise.resolve({ playing, boosted: Boolean(playing && settings.volume > 100 && knownPath) });
   }
 
   if (message.action === "getMediaCount") {

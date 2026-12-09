@@ -49,12 +49,12 @@ function updateVolumeScopeHint(useGlobal, domainConfigured) {
   }
 
   if (useGlobal) {
-    volumeScopeEl.textContent = `Globaler Standard (gilt für ${currentHostname} und unkonfigurierte Domains).`;
+    volumeScopeEl.textContent = `Änderungen gelten für Websites mit globalem Standard.`;
     return;
   }
 
   if (domainConfigured) {
-    volumeScopeEl.textContent = `Nur für Domain ${currentHostname}.`;
+    volumeScopeEl.textContent = `Änderungen gelten nur für diese Website.`;
     return;
   }
 
@@ -86,14 +86,17 @@ async function init() {
   currentTab = tabs[0] ?? null;
 
   try {
-    currentHostname = normalizeDomain(new URL(currentTab.url).hostname);
+    const url = new URL(currentTab.url);
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error("Keine Website");
+    currentHostname = normalizeDomain(url.hostname);
     hostnameEl.textContent = currentHostname;
   } catch {
     currentHostname = null;
-    hostnameEl.textContent = "—";
+    hostnameEl.textContent = "Kein Website-Tab";
     useGlobalEl.disabled = true;
   }
 
+  document.body.dataset.site = currentHostname ? "yes" : "no";
   const data = await browser.storage.local.get([
     "globalVolume",
     "useLimiter",
@@ -132,23 +135,10 @@ async function init() {
   updateTabCaptureUi();
   updateMediaCount();
   updateStatusLine(volume);
+  await initExtraControls();
 }
 
-function updateStatusLine(volume) {
-  if (!currentHostname) {
-    statusEl.textContent = `${volume}% (global)`;
-    return;
-  }
-
-  if (useGlobalEl.checked) {
-    statusEl.textContent = `${volume}% global`;
-    return;
-  }
-
-  statusEl.textContent = volume > 100
-    ? `${volume}% für ${currentHostname}`
-    : `${volume}% für ${currentHostname}`;
-}
+function updateStatusLine() { statusEl.textContent = ""; }
 
 async function saveDebugEnabled(enabled) {
   await browser.storage.local.set({ debugEnabled: enabled });
@@ -200,6 +190,13 @@ async function saveVolume(volume) {
   saveVolumeTimer = setTimeout(async () => {
     saveVolumeTimer = null;
 
+    if (temporaryVolumeEl?.checked && currentTab?.id && currentHostname) {
+      const current = await sendTemporaryVolume(parsed);
+      if (!current) throw new Error("Tab ist nicht mehr verfügbar.");
+      statusEl.textContent = "Pegel für diesen Tab gespeichert.";
+      await refreshBoostStatus();
+      return;
+    }
     const store = await loadDomainStore();
     const domains = { ...store.domains };
 
@@ -245,11 +242,7 @@ async function notifyTabSettings(volume) {
 
   const payload = {
     action: "settingsChanged",
-    settings: {
-      volume,
-      useLimiter: limiter.checked,
-      debugEnabled: debugEnabledEl.checked
-    }
+    settings: await getPopupTabSettings()
   };
 
   await browser.runtime
@@ -347,11 +340,11 @@ async function updateTabCaptureUi() {
 }
 
 async function updateMediaCount() {
-  if (!currentTab?.id) return;
+  if (!currentTab?.id || !currentHostname) return;
 
   try {
     const count = await browser.tabs.sendMessage(currentTab.id, { action: "getMediaCount" });
-    if (count === 0 && !tabCaptureEnabled.checked && statusEl.textContent === "Bereit.") {
+    if (count === 0 && !tabCaptureEnabled.checked && !statusEl.textContent) {
       statusEl.textContent = "Kein Video/Audio auf dieser Domain erkannt.";
     }
   } catch {
@@ -415,4 +408,124 @@ debugSnapshotBtn.addEventListener("click", () => {
   void fetchDebugSnapshot();
 });
 
+const temporaryVolumeEl = document.getElementById("temporary-volume");
+const excludedDomainEl = document.getElementById("exclude-site");
+const pauseBoostEl = document.getElementById("pause-boost");
+const outputStatus = document.getElementById("actual-boost-status");
+
+function getPopupTabSettings() {
+  return browser.runtime.sendMessage({action:"getPopupTabSettings",tabId:currentTab?.id});
+}
+function sendTemporaryVolume(value) {
+  return browser.runtime.sendMessage({action:"setTemporaryVolume",tabId:currentTab?.id,hostname:currentHostname,volume:value});
+}
+async function refreshBoostStatus() {
+  if (!outputStatus || !currentTab?.id) return;
+  const labels = {off:"Keine Verstärkung eingestellt.",active:"Verstärkter Audiopfad aktiv.",
+    waiting:"Warte auf Wiedergabe.",unconfirmed:"Verstärkung nicht bestätigt."};
+  const { boostPaused } = await browser.storage.local.get("boostPaused").catch(() => ({}));
+  if (boostPaused === true) {
+    outputStatus.textContent = "Boost pausiert (alle Tabs).";
+    return;
+  }
+  if (!currentHostname) {
+    outputStatus.textContent = "Kein Audio-Status für diesen Tab.";
+    return;
+  }
+  const result = await browser.runtime.sendMessage({action:"getBoostStatusForTab",tabId:currentTab.id}).catch(() => null);
+  const label = labels[result?.state] || labels.unconfirmed;
+  if (outputStatus.textContent !== label) outputStatus.textContent = label;
+}
+async function renderDomainList() {
+  const list = document.getElementById("domain-volume-list");
+  if (!list) return;
+  const store = await loadDomainStore();
+  const data = await browser.storage.local.get("excludedDomains");
+  const excluded = Array.isArray(data.excludedDomains) ? data.excludedDomains : [];
+  const hosts = [...new Set([...Object.keys(store.domains),...excluded])].sort();
+  list.replaceChildren(...hosts.map(host => {
+    const row = document.createElement("li");
+    const entry = store.domains[host];
+    row.textContent = host + " · " + (excluded.includes(host) ? "Boost aus" : entry.useGlobal ? "Global" : entry.volume + "%") + " ";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Zurücksetzen";
+    remove.addEventListener("click", async () => {
+      const defaults = await browser.storage.local.get(["domains","sites","excludedDomains"]);
+      const domains = Object.fromEntries(Object.entries(defaults.domains ?? {}).filter(([key]) => normalizeDomain(key) !== host));
+      const sites = Object.fromEntries(Object.entries(defaults.sites ?? {}).filter(([key]) => normalizeDomain(key) !== host));
+      const excludedDomains = (defaults.excludedDomains ?? []).filter(key => key !== host);
+      await browser.storage.local.set({domains,sites,excludedDomains});
+      await init();
+    });
+    row.append(remove);
+    return row;
+  }));
+}
+function renderPresets(values) {
+  const container = document.getElementById("volume-presets");
+  const inputs = document.querySelectorAll("#preset-form input");
+  if (!container) return;
+  container.replaceChildren(...values.map((value,index) => {
+    inputs[index].max = volumeRange.max;
+    inputs[index].value = value;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = value + "%";
+    button.title = "Anwenden auf den gewählten Bereich";
+    button.addEventListener("click", () => void saveVolume(value));
+    return button;
+  }));
+}
+async function initExtraControls() {
+  if (!pauseBoostEl) return;
+  const options = await browser.storage.local.get(["boostPaused","volumePresets"]);
+  pauseBoostEl.textContent = options.boostPaused === true ? "Boost fortsetzen" : "Boost pausieren";
+  if (currentHostname) {
+    const state = await getPopupTabSettings();
+    temporaryVolumeEl.checked = state?.temporaryVolume != null;
+    useGlobalEl.disabled = temporaryVolumeEl.checked;
+    excludedDomainEl.checked = Boolean(state?.excluded);
+    if (temporaryVolumeEl.checked) {
+      setVolumeUi(state.temporaryVolume);
+      statusEl.textContent = "Pegel gilt nur für diesen Tab.";
+    }
+  } else {
+    temporaryVolumeEl.disabled = true;
+    excludedDomainEl.disabled = true;
+  }
+  renderPresets((Array.isArray(options.volumePresets) && options.volumePresets.length === 3
+    ? options.volumePresets : [75,100,150]).map(value => clamp(value,volumeRange.min,volumeRange.max)));
+  await renderDomainList();
+  await refreshBoostStatus();
+}
+function extraAction(action) {
+  return void Promise.resolve().then(action).catch(() => { statusEl.textContent = "Einstellung konnte nicht geändert werden."; });
+}
+pauseBoostEl?.addEventListener("click", () => extraAction(async () => {
+  await browser.runtime.sendMessage({action:"toggleBoostPause"});
+  await init();
+}));
+temporaryVolumeEl?.addEventListener("change", () => extraAction(async () => {
+  const result = await sendTemporaryVolume(temporaryVolumeEl.checked ? Number(volumeRange.value) : null);
+  if (!result) throw new Error("Tab unavailable");
+  await init();
+}));
+excludedDomainEl?.addEventListener("change", () => extraAction(async () => {
+  if (!currentHostname) return;
+  const data = await browser.storage.local.get("excludedDomains");
+  const domains = new Set(Array.isArray(data.excludedDomains) ? data.excludedDomains : []);
+  if (excludedDomainEl.checked) domains.add(currentHostname); else domains.delete(currentHostname);
+  await browser.storage.local.set({excludedDomains:[...domains]});
+  await init();
+}));
+document.getElementById("preset-form")?.addEventListener("submit", event => {
+  event.preventDefault();
+  const values = [...event.currentTarget.querySelectorAll("input")].map(input => clamp(input.value,volumeRange.min,volumeRange.max));
+  extraAction(async () => {
+    await browser.storage.local.set({volumePresets:values});
+    renderPresets(values);
+  });
+});
 void init();
+if (outputStatus) window.setInterval(() => { void refreshBoostStatus(); }, 1500);

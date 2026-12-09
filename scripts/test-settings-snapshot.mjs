@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
-function environment() {
+function environment(extra = {}, tabOverride = null) {
   let reads = 0;
   let storageListener;
   const messages = [];
@@ -18,8 +18,9 @@ function environment() {
           return { globalVolume: 120, maxVolume: 500, domains: {
             "www.example.test": { volume: 240, useGlobal: false },
             "global.test": { volume: 400, useGlobal: true },
-          }};
+          }, ...extra};
         }},
+        ...(tabOverride ? { session: { get: async key => key === "temporaryVolume:1" ? { [key]: tabOverride } : {} } } : {}),
         onChanged: { addListener(fn) { storageListener = fn; } },
       },
       runtime: { onMessage: event },
@@ -57,5 +58,24 @@ test("one storage update uses one snapshot for all 30 tabs", async () => {
   for (const {id,message} of e.messages) {
     assert.equal(message.settings.volume, id % 2 ? 240 : 120);
     assert.equal(message.settings.volumeScope, id % 2 ? "domain" : "global");
+  }
+});
+
+test("session-only volume applies only to its tab and host", async () => {
+  const e = environment({}, {hostname:"example.test",volume:175});
+  const settings = (host,id) => vm.runInContext(`getSettings(${JSON.stringify(host)}, ${id})`, e.ctx);
+  assert.equal((await settings("example.test",1)).volume,175);
+  assert.equal((await settings("example.test",2)).volume,240);
+  assert.equal((await settings("global.test",1)).volume,120);
+});
+
+test("global pause and explicit site opt-out override even a tab setting", async () => {
+  for (const extra of [{boostPaused:true},{excludedDomains:["example.test"]}]) {
+    const e = environment({...extra,useLimiter:true,tabCapture:{enabled:true}}, {hostname:"example.test",volume:175});
+    const result = await vm.runInContext('getSettings("example.test",1)', e.ctx);
+    assert.equal(result.volume,100);
+    assert.equal(result.useLimiter,false);
+    assert.equal(result.tabCapture.enabled,false);
+    assert.equal(result.temporaryVolume,175);
   }
 });
