@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Safe Volume Booster",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "description": "Lautstärke-Booster für Firefox – MSE/DASH-kompatibel.",
   "icons": {
     "48": "icons/icon.svg",

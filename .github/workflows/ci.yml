@@ -11,6 +11,7 @@ jobs:
       changed: ${{ steps.release.outputs.changed }}
       tag: ${{ steps.release.outputs.tag }}
       zip: ${{ steps.release.outputs.zip }}
+      xpi: ${{ steps.release.outputs.xpi }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,21 +36,21 @@ jobs:
           path: ${{ runner.temp }}/xpi-first/
           if-no-files-found: error
           retention-days: 7
-      - name: Prepare release ZIP
+      - name: Prepare release assets
         id: release
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           args=()
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_REF" == refs/heads/main ]]; then
             [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$BEFORE" != 0000000000000000000000000000000000000000 ]]
             git -c protocol.version=2 fetch --no-tags --depth=1 origin "$BEFORE"
             git show "$BEFORE:manifest.json" > "$RUNNER_TEMP/previous-manifest.json"
             args+=(--previous "$RUNNER_TEMP/previous-manifest.json")
           fi
           python3 scripts/prepare_preview_release.py --artifacts "$RUNNER_TEMP/xpi-first" --output "$RUNNER_TEMP/preview-release" "${args[@]}" >> "$GITHUB_OUTPUT"
-      - name: Upload versioned release ZIP
+      - name: Upload versioned release assets
         if: steps.release.outputs.changed == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -75,19 +76,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.regression.outputs.tag }}
           ZIP_NAME: ${{ needs.regression.outputs.zip }}
+          XPI_NAME: ${{ needs.regression.outputs.xpi }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$ZIP_NAME" =~ ^[a-z0-9-]+-[0-9]+\.[0-9]+\.[0-9]+\.zip$ && "$ZIP_NAME" == *"-${TAG#v}.zip" ]]
+          [[ "$XPI_NAME" == "${ZIP_NAME%.zip}.xpi" ]]
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-preview --dir release-preview
+          (cd release-preview && sha256sum --strict --check "$XPI_NAME.sha256")
+          test -s "release-preview/$ZIP_NAME"
+          test -s release-preview/release-notes.md
           ref="repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
           if ! existing=$(gh api "$ref" --jq .object.sha); then
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
-            existing=$(gh api "$ref" --jq .object.sha)
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .object.sha)
           fi
           [[ "$existing" == "$GITHUB_SHA" ]] || { echo "Tag $TAG targets another commit"; exit 1; }
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > existing-release.json; then
-            jq -e --arg zip "$ZIP_NAME" '(.isDraft|not) and .isPrerelease and any(.assets[]; .name == $zip and .size > 0)' existing-release.json >/dev/null
+            jq -e --arg zip "$ZIP_NAME" --arg xpi "$XPI_NAME" '(.isDraft|not) and .isPrerelease and ([$zip, $xpi, ($xpi + ".sha256")] - [.assets[] | select(.state == "uploaded" and .size > 0) | .name] | length == 0)' existing-release.json >/dev/null
             exit
           fi
-          gh release create "$TAG" "release-preview/$ZIP_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$TAG - public preview" --notes-file release-preview/release-notes.md
+          gh release create "$TAG" "release-preview/$XPI_NAME" "release-preview/$XPI_NAME.sha256" "release-preview/$ZIP_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$TAG - public preview" --notes-file release-preview/release-notes.md

@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 import zipfile
 
@@ -41,15 +42,18 @@ def prepare(root, artifacts, output, previous):
     zip_name = f"{stem}.zip"
     output.mkdir(parents=True, exist_ok=True)
     (output / "release-notes.md").write_text(
-        "Unsigned preview for temporary testing. This is not a signed AMO release.\n\n" + match[1].strip() + "\n",
+        "Unsigned preview for temporary testing. Download the XPI directly or use the ZIP bundle. This is not a signed AMO release.\n\n" + match[1].strip() + "\n",
         encoding="utf-8", newline="\n"
     )
     with zipfile.ZipFile(output / zip_name, "x", zipfile.ZIP_DEFLATED) as z:
         for path in (xpi, checksum, commit):
             z.write(path, path.name)
+    for path in (xpi, checksum):
+        shutil.copyfile(path, output / path.name)
     print(f"changed={'true' if prior else 'false'}")
     print(f"tag=v{version}")
     print(f"zip={zip_name}")
+    print(f"xpi={xpi.name}")
 
 
 if __name__ == "__main__":
