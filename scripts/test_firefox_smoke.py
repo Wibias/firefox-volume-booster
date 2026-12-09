@@ -73,10 +73,40 @@ def run(xpi):
                     "script": "return WebExtensionPolicy.getByID(arguments[0]).getURL(arguments[1]);",
                     "args": [addon_id, page],
                 })
+                if not isinstance(url, str) or not url.startswith("moz-extension://"):
+                    raise AssertionError("Firefox did not resolve the installed popup URL")
+                toolbar = request("POST", session + "/execute/async", {"script": r"""
+                    const [id, expectedUrl, done] = arguments;
+                    (async () => {
+                      const widgetId = id.toLowerCase().replace(/[^a-z0-9_-]/g, "_") + "-browser-action";
+                      window.CustomizableUI.addWidgetToArea(widgetId, "nav-bar");
+                      const widget = document.getElementById(widgetId);
+                      const button = widget?.querySelector(".unified-extensions-item-action-button") ?? widget;
+                      if (!button) throw Error("Missing browser action: " + widgetId);
+                      button.doCommand();
+                      let width = null;
+                      for (let i = 0; i < 50; i++) {
+                        await new Promise(resolve => setTimeout(resolve, 100));
+                        for (const panel of document.querySelectorAll("panel")) {
+                          if (panel.state !== "open") continue;
+                          const browser = Array.from(panel.querySelectorAll("browser"))
+                            .find(candidate => candidate.currentURI?.spec === expectedUrl);
+                          if (!browser) continue;
+                          width = Math.round(browser.getBoundingClientRect().width);
+                          if (width >= 300) {
+                            panel.hidePopup();
+                            return {width};
+                          }
+                        }
+                      }
+                      return {width};
+                    })().then(done, error => done({error: String(error)}));
+                """, "args": [addon_id, url]})
+                if not isinstance(toolbar.get("width"), int) or toolbar["width"] < 300:
+                    raise AssertionError(f"Native toolbar popup is missing or too narrow: {toolbar!r}")
+                print(f"Native toolbar popup width: {toolbar['width']} px", flush=True)
             finally:
                 request("POST", session + "/moz/context", {"context": "content"})
-            if not isinstance(url, str) or not url.startswith("moz-extension://"):
-                raise AssertionError("Firefox did not resolve the installed popup URL")
             request("POST", session + "/url", {"url": url})
             result = request("POST", session + "/execute/async", {"script": """
                 const done = arguments[arguments.length - 1];
