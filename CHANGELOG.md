@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.2 (release candidate)
+
+- Fix the toolbar popup collapsing into a narrow column in Firefox and Waterfox.
+
 ## 1.9.1 (release candidate)
 
 - Publish the unsigned XPI and its SHA-256 checksum as direct GitHub Release downloads alongside the existing ZIP.
