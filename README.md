@@ -44,4 +44,4 @@ The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads
 
 ## Release status and licensing
 
-Version 1.8.54 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 1.9.0 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.

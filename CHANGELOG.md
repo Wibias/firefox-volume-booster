@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0 (release candidate)
+
+- Redesign the dark popup around the saved level, audio status and global pause.
+
+- Add observed boost-path status, temporary tab volume, editable quick presets, a domain settings list and per-domain opt-out.
+- Add a global pause (with a configurable Firefox keyboard command) that preserves saved levels.
+
 ## 1.8.54 (release candidate)
 
 - Refresh the Safe Volume Booster icon with a blue speaker and amber sound wave.

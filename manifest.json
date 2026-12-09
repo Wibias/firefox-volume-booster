@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Safe Volume Booster",
-  "version": "1.8.54",
+  "version": "1.9.0",
   "description": "Lautstärke-Booster für Firefox – MSE/DASH-kompatibel.",
   "icons": {
     "48": "icons/icon.svg",
@@ -62,6 +62,11 @@
       "all_frames": true
     }
   ],
+  "commands": {
+    "toggle-boost-pause": {
+      "description": "Lautstärkeverstärkung pausieren oder wieder aktivieren"
+    }
+  },
   "permissions": [
     "storage",
     "tabs",

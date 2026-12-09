@@ -11,25 +11,38 @@
   <body>
     <header>
       <h1>Safe Volume Booster</h1>
-      <p class="subtitle">MSE/DASH-kompatibel</p>
+      <p class="hint" id="hostname">—</p>
     </header>
 
-    <section class="panel">
+    <section class="volume-work" aria-label="Pegel und Verstärkung">
       <div class="row">
-        <label for="volume">Lautstärke</label>
-        <output id="volume-label">100%</output>
+        <label for="volume">Eingestellter Pegel</label>
+        <output id="volume-label" hidden aria-hidden="true">100%</output>
+        <div class="number"><input id="volume-number" aria-label="Eingestellter Pegel in Prozent" type="number" min="0" max="500" step="5" value="100" />
+      <span class="suffix">%</span></div>
       </div>
       <input id="volume" type="range" min="0" max="500" step="5" value="100" />
-      <input id="volume-number" type="number" min="0" max="500" step="5" value="100" />
-      <span class="suffix">%</span>
+
+
+      <div class="preset-row"><div id="volume-presets" role="group" aria-label="Schnellstufen"></div>      <button id="reset" type="button">Zurücksetzen</button></div>
+      <div class="sound-row">      <p id="actual-boost-status" class="hint" role="status"></p>      <button id="pause-boost" type="button" class="secondary-btn">Boost pausieren</button></div>
+
+
+
     </section>
 
-    <section class="panel">
+    <section class="scope" aria-label="Geltungsbereich">
+      <label class="checkbox"><input id="temporary-volume" type="checkbox"> Nur dieser Tab (bis zum Schließen)</label>
+      <label class="checkbox"><input id="exclude-site" type="checkbox"> Boost für diese Domain ausschalten</label>
+      <details id="domain-settings">
+        <summary>Gespeicherte Domains</summary>
+        <ul id="domain-volume-list"></ul>
+      </details>
       <p id="volume-scope" class="hint">Lautstärke pro Domain.</p>
 
       <label class="checkbox">
         <input id="use-global" type="checkbox" />
-        <span>Globalen Standard nutzen (statt eigener Einstellung für <strong id="hostname">—</strong>)</span>
+        <span>Globalen Standard nutzen</span>
       </label>
 
       <label class="checkbox">
@@ -38,7 +51,18 @@
       </label>
     </section>
 
-    <section class="panel">
+    <details class="advanced"><summary>Weitere Audioeinstellungen</summary>
+      <details>
+        <summary>Schnellstufen ändern</summary>
+        <form id="preset-form">
+          <label>1 (%) <input aria-label="Schnellstufe 1" type="number" min="0" max="500" required></label>
+          <label>2 (%) <input aria-label="Schnellstufe 2" type="number" min="0" max="500" required></label>
+          <label>3 (%) <input aria-label="Schnellstufe 3" type="number" min="0" max="500" required></label>
+          <button type="submit">Speichern</button>
+        </form>
+      </details>      <small>Optionales Tastenkürzel unter Firefox → Add-ons → Tastenkürzel verwalten.</small><p class="hint" id="audio-help">
+        Nach Update: YouTube-Tab neu laden. Firefox 135+ nötig. Boost über YouTube-Audio-Pfad (kein zweites Web-Audio mehr).
+      </p>    <section class="panel">
       <h2 class="panel-title">Tab-Capture (optional)</h2>
       <label class="checkbox">
         <input id="tab-capture-enabled" type="checkbox" />
@@ -72,15 +96,11 @@
       <pre id="debug-output" class="debug-output hidden"></pre>
     </section>
 
+    </details>
     <section class="panel info">
       <p id="status">Bereit.</p>
-      <p class="hint">
-        Nach Update: YouTube-Tab neu laden. Firefox 135+ nötig. Boost über YouTube-Audio-Pfad (kein zweites Web-Audio mehr).
-      </p>
+
     </section>
 
-    <footer>
-      <button id="reset" type="button">Auf 100% zurücksetzen</button>
-    </footer>
   </body>
 </html>

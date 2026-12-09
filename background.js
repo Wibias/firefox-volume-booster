@@ -77,7 +77,7 @@ async function readSettingsSnapshot() {
     "debugEnabled",
     "domains",
     "sites",
-    "tabCapture"
+    "tabCapture", "boostPaused", "excludedDomains"
   ]);
   return { data, store: loadDomainStore(data) };
 }
@@ -87,18 +87,31 @@ async function getSettings(hostname, tabId = null, snapshot = null) {
   const resolved = resolveVolumeForDomain(store, hostname);
   const domain = normalizeDomain(hostname);
 
+  const bypass = data.boostPaused === true ||
+    (Array.isArray(data.excludedDomains) && data.excludedDomains.includes(domain));
+  let temporary = null;
+  if (Number.isInteger(tabId) && browser.storage.session) {
+    const key = "temporaryVolume:" + tabId;
+    const stored = await browser.storage.session.get(key).catch(() => ({}));
+    const value = stored[key];
+    if (value?.hostname === domain && Number.isFinite(value.volume)) temporary = value.volume;
+  }
   return {
-    volume: clampVolume(resolved.volume, store.maxVolume),
-    useLimiter: data.useLimiter ?? DEFAULTS.useLimiter,
+    volume: bypass ? 100 : clampVolume(temporary ?? resolved.volume, store.maxVolume),
+    boostPaused: data.boostPaused === true,
+    excluded: Array.isArray(data.excludedDomains) && data.excludedDomains.includes(domain),
+    temporaryVolume: temporary,
+    useLimiter: !bypass && (data.useLimiter ?? DEFAULTS.useLimiter),
     maxVolume: store.maxVolume,
     debugEnabled: Boolean(data.debugEnabled),
     hostname: domain,
-    volumeScope: resolved.volumeScope,
+    volumeScope: bypass ? "bypass" : temporary !== null ? "tab" : resolved.volumeScope,
     useGlobalForDomain: resolved.useGlobalForDomain,
     domainConfigured: resolved.domainConfigured,
     tabCapture: {
       ...DEFAULTS.tabCapture,
-      ...data.tabCapture
+      ...data.tabCapture,
+      ...(bypass ? { enabled: false } : {})
     },
     tabShare: {
       active: Number.isInteger(tabId) && tabShareActive && tabId === tabShareTargetTabId
@@ -280,13 +293,53 @@ browser.runtime.onMessage.addListener((message, sender) => {
       if (!id || !message.payload) return { delivered: 0 };
       return broadcastTabMessage(id, message.payload).then((delivered) => ({ delivered }));
     }
+    case "getBoostStatusForTab":
+      if (!isPopup || !Number.isInteger(message.tabId)) return undefined;
+      return (async () => {
+        const tab = await browser.tabs.get(message.tabId);
+        const current = await getSettings(safeHostname(tab.url), tab.id);
+        if (current.volume <= 100) return { state: "off" };
+        const frames = await browser.webNavigation.getAllFrames({tabId:tab.id}).catch(() => []);
+        const responses = await Promise.all((frames?.length ? frames : [{frameId:0}]).map(
+          frame => browser.tabs.sendMessage(tab.id,{action:"getBoostStatus"},{frameId:frame.frameId}).catch(() => null)));
+        const state = responses.some(value => value?.boosted) ? "active"
+          : responses.some(value => value?.playing) ? "unconfirmed"
+          : responses.some(value => value) ? "waiting" : "unconfirmed";
+        return {state};
+      })();
+    case "getPopupTabSettings":
+      if (!isPopup || !Number.isInteger(message.tabId)) return undefined;
+      return browser.tabs.get(message.tabId).then(tab => getSettings(safeHostname(tab.url), tab.id));
+    case "setTemporaryVolume":
+      if (!isPopup || !Number.isInteger(message.tabId) || !browser.storage.session) return undefined;
+      return (async () => {
+        const tab = await browser.tabs.get(message.tabId);
+        const hostname = safeHostname(tab.url);
+        if (!hostname || hostname !== message.hostname || tab.incognito) return undefined;
+        const key = "temporaryVolume:" + tab.id;
+        if (message.volume === null) await browser.storage.session.remove(key);
+        else if (Number.isFinite(message.volume)) {
+          await browser.storage.session.set({[key]:{hostname,volume:message.volume}});
+        } else return undefined;
+        const next = await getSettings(hostname, tab.id);
+        await broadcastTabMessage(tab.id, {action:"settingsChanged",settings:next});
+        if (tabShareTargetTabId === tab.id) await notifyCapturePage(next);
+        return next;
+      })();
     case "getSettingsForHost":
       return getSettings(message.hostname ?? null);
+    case "toggleBoostPause":
+      if (!isPopup) return undefined;
+      return toggleBoostPause();
     case "openTabShare": {
       if (!isPopup) return { ok: false, reason: "unauthorized-sender" };
       const id = message.tabId ?? tabId;
       if (!id) return { ok: false, reason: "no-tab" };
-      return browser.tabs.get(id).then((tab) => openTabShareWindow(tab));
+      return browser.tabs.get(id).then(async tab => {
+        const config = await getSettings(safeHostname(tab.url),tab.id);
+        if (config.volumeScope === "bypass") return {ok:false,reason:"Boost pausiert oder für diese Domain ausgeschaltet."};
+        return openTabShareWindow(tab);
+      });
     }
     case "tabShareStarted": return serializeShare(async () => {
       await ensureShareState();
@@ -341,7 +394,7 @@ browser.storage.onChanged.addListener((changes, area) => {
     }
   }
 
-  if (!changes.globalVolume && !changes.useLimiter && !changes.debugEnabled && !changes.domains && !changes.sites && !changes.tabCapture) {
+  if (!changes.boostPaused && !changes.excludedDomains && !changes.globalVolume && !changes.useLimiter && !changes.debugEnabled && !changes.domains && !changes.sites && !changes.tabCapture) {
     return;
   }
 
@@ -366,7 +419,31 @@ browser.storage.onChanged.addListener((changes, area) => {
   });
 });
 
+browser.commands?.onCommand?.addListener(command => {
+  if (command !== "toggle-boost-pause") return;
+  toggleBoostPause().catch(() => {});
+});
+
+let pauseWrites = Promise.resolve();
+function toggleBoostPause() {
+  const operation = pauseWrites.catch(() => {}).then(async () => {
+    const { boostPaused } = await browser.storage.local.get("boostPaused");
+    await browser.storage.local.set({ boostPaused: !boostPaused });
+    if (!boostPaused) {
+      await stopAllTabCapture();
+      await serializeShare(async () => {
+        await ensureShareState();
+        if (tabShareWindowId !== null) await browser.windows.remove(tabShareWindowId).catch(() => {});
+        if (tabShareTargetTabId !== null) await clearShareTarget();
+      });
+    }
+  });
+  pauseWrites = operation;
+  return operation;
+}
+
 browser.tabs.onRemoved.addListener((tabId) => {
+  void browser.storage.session?.remove("temporaryVolume:" + tabId).catch(() => {});
   void stopTabCapture(tabId);
   void serializeShare(async () => {
     await ensureShareState();
@@ -383,6 +460,12 @@ browser.windows?.onRemoved?.addListener(windowId => {
 
 browser.tabs.onUpdated?.addListener((tabId, changeInfo) => {
   if (!changeInfo.url) return;
+  if (browser.storage.session) {
+    const key = "temporaryVolume:" + tabId;
+    void browser.storage.session.get(key).then(data => {
+      if (data[key] && data[key].hostname !== safeHostname(changeInfo.url)) return browser.storage.session.remove(key);
+    }).catch(() => {});
+  }
   void serializeShare(async () => {
     await ensureShareState();
     if (tabId !== tabShareTargetTabId) return;
