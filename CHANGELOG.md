@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1 (release candidate)
+
+- Publish the unsigned XPI and its SHA-256 checksum as direct GitHub Release downloads alongside the existing ZIP.
+
 ## 1.9.0 (release candidate)
 
 - Redesign the dark popup around the saved level, audio status and global pause.

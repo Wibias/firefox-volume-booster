@@ -1,5 +1,6 @@
 # Safe Volume Booster
 
+Die [GitHub-Vorabversionen](https://github.com/Wibias/firefox-volume-booster/releases) bieten ab Version 1.9.1 die unsignierte XPI direkt zum Download an. Zum temporären Testen in `about:debugging#/runtime/this-firefox` **Temporäres Add-on laden** wählen und die XPI öffnen. Für eine dauerhafte Installation in regulärem Firefox ist weiterhin eine Mozilla-Signatur erforderlich.
 Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
 
 [English](README.md) | [Datenschutz](PRIVACY.md) | [Sicherheit](SECURITY.md) | [Changelog](CHANGELOG.md)
