@@ -75,3 +75,15 @@ test("legacy persistent target is removed on update",async()=>{
   e.events.installed();
   assert.equal(e.calls.removed,1);
 });
+
+test("Tab-Share opens with the exact source tab level and ignores foreign targets", async () => {
+  const e = environment({tabId:42,hostname:"example.test",active:false});
+  e.session["temporaryVolume:42"] = {hostname:"example.test",volume:145};
+  const page = "capture/capture.html";
+  const ask = (id, sender = page) => e.send("getTabShareSettings",{tabId:id},sender);
+  assert.equal((await ask(42))?.volume,145);
+  assert.equal(await ask(43),undefined);
+  assert.equal(await ask(42, "popup/popup.html"),undefined);
+  e.tabs.get(42).url = "https://other.test/";
+  assert.equal(await ask(42),undefined);
+});

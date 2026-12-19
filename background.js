@@ -92,7 +92,7 @@ async function getSettings(hostname, tabId = null, snapshot = null) {
   let temporary = null;
   if (Number.isInteger(tabId) && browser.storage.session) {
     const key = "temporaryVolume:" + tabId;
-    const stored = await browser.storage.session.get(key).catch(() => ({}));
+    const stored = snapshot?.temporary ?? await browser.storage.session.get(key).catch(() => ({}));
     const value = stored[key];
     if (value?.hostname === domain && Number.isFinite(value.volume)) temporary = value.volume;
   }
@@ -263,6 +263,92 @@ async function notifyCapturePage(settings) {
     settings
   }).catch(() => {});
 }
+
+// The popup can disappear as soon as the slider moves. Keep both the
+// destination and the pending write here, including across popup windows.
+let volumeWrites = Promise.resolve();
+let pendingDrag = null;
+
+function queueVolumeEdit(edit) {
+  const drag = edit.kind === "volume" && edit.drag === true && Number.isFinite(edit.volume);
+  if (drag && pendingDrag && pendingDrag.tabId === edit.tabId &&
+      pendingDrag.hostname === edit.hostname && pendingDrag.scope === edit.scope) {
+    pendingDrag.volume = edit.volume;
+    return volumeWrites;
+  }
+  pendingDrag = drag ? edit : null;
+  const result = volumeWrites.catch(() => {}).then(async () => {
+    if (drag) await new Promise(resolve => setTimeout(resolve, 80));
+    if (pendingDrag === edit) pendingDrag = null;
+    return applyVolumeEdit(edit);
+  });
+  volumeWrites = result;
+  return result;
+}
+
+async function applyVolumeEdit(edit) {
+  const { hostname, kind, scope, tabId } = edit;
+  const data = await browser.storage.local.get(["globalVolume", "maxVolume", "domains", "sites", "excludedDomains"]);
+  const excluded = Array.isArray(data.excludedDomains) ? data.excludedDomains : [];
+
+  // The saved-site list also offers reset for hosts without an open tab.
+  if (kind === "reset" && hostname && normalizeDomain(hostname) === hostname) {
+    const withoutHost = entries => Object.fromEntries(
+      Object.entries(entries ?? {}).filter(([host]) => normalizeDomain(host) !== hostname)
+    );
+    await browser.storage.local.set({
+      domains: withoutHost(data.domains), sites: withoutHost(data.sites),
+      excludedDomains: excluded.filter(host => host !== hostname)
+    });
+    return { ok: true };
+  }
+
+  const tab = await browser.tabs.get(tabId).catch(() => null);
+  const actual = /^https?:/i.test(tab?.url) ? safeHostname(tab.url) : null;
+  if (!tab || tab.incognito || hostname !== actual) return null;
+  const { domains, globalVolume, maxVolume } = loadDomainStore(data);
+  const saved = domains[hostname]?.volume ?? globalVolume;
+
+  if (kind === "exclude" && hostname && typeof edit.enabled === "boolean") {
+    const next = new Set(excluded);
+    if (edit.enabled) next.add(hostname);
+    else next.delete(hostname);
+    await browser.storage.local.set({ excludedDomains: [...next] });
+    return { ok: true };
+  }
+  if (kind === "useGlobal" && hostname && typeof edit.enabled === "boolean") {
+    domains[hostname] = { volume: saved, useGlobal: edit.enabled };
+    await browser.storage.local.set({ domains });
+    return { volume: edit.enabled ? globalVolume : saved };
+  }
+  if (kind !== "volume") return null;
+  const volume = Number.isFinite(edit.volume) ? clampVolume(edit.volume, maxVolume) : null;
+  if (scope === "tab" && hostname && browser.storage.session) {
+    const key = "temporaryVolume:" + tabId;
+    if (edit.volume === null) await browser.storage.session.remove(key);
+    else if (volume !== null) await browser.storage.session.set({ [key]: { hostname, volume } });
+    else return null;
+    return queueDelivery(async () => {
+      const next = await getSettings(hostname, tabId);
+      await deliverSettings(tabId, next);
+      return next;
+    });
+  }
+  if (volume === null) return null;
+  if (scope === "domain" && hostname) {
+    domains[hostname] = { volume, useGlobal: false };
+    await browser.storage.local.set({ domains });
+  } else if (scope === "global") {
+    const changes = { globalVolume: volume };
+    if (hostname && !domains[hostname]?.useGlobal) {
+      domains[hostname] = { volume: saved, useGlobal: true };
+      changes.domains = domains;
+    }
+    await browser.storage.local.set(changes);
+  } else return null;
+  return { volume };
+}
+
 browser.runtime.onMessage.addListener((message, sender) => {
   if (!message || typeof message.action !== "string") return undefined;
   const tabId = sender?.tab?.id;
@@ -310,24 +396,19 @@ browser.runtime.onMessage.addListener((message, sender) => {
     case "getPopupTabSettings":
       if (!isPopup || !Number.isInteger(message.tabId)) return undefined;
       return browser.tabs.get(message.tabId).then(tab => getSettings(safeHostname(tab.url), tab.id));
-    case "setTemporaryVolume":
-      if (!isPopup || !Number.isInteger(message.tabId) || !browser.storage.session) return undefined;
-      return (async () => {
-        const tab = await browser.tabs.get(message.tabId);
-        const hostname = safeHostname(tab.url);
-        if (!hostname || hostname !== message.hostname || tab.incognito) return undefined;
-        const key = "temporaryVolume:" + tab.id;
-        if (message.volume === null) await browser.storage.session.remove(key);
-        else if (Number.isFinite(message.volume)) {
-          await browser.storage.session.set({[key]:{hostname,volume:message.volume}});
-        } else return undefined;
-        const next = await getSettings(hostname, tab.id);
-        await broadcastTabMessage(tab.id, {action:"settingsChanged",settings:next});
-        if (tabShareTargetTabId === tab.id) await notifyCapturePage(next);
-        return next;
-      })();
-    case "getSettingsForHost":
-      return getSettings(message.hostname ?? null);
+    case "editVolume":
+      if (!isPopup || !Number.isInteger(message.tabId)) return undefined;
+      return queueVolumeEdit(message);
+    case "getTabShareSettings":
+      if (!isCapturePage || !Number.isInteger(message.tabId)) return undefined;
+      return ensureShareState().then(async () => {
+        if (message.tabId !== tabShareTargetTabId) return undefined;
+        const tab = await browser.tabs.get(message.tabId).catch(() => null);
+        const { tabShareTarget } = await browser.storage.session.get(SHARE_TARGET_KEY);
+        if (!tab || tab.incognito || tabShareTarget?.tabId !== tab.id ||
+            safeHostname(tab.url) !== tabShareTarget.hostname) return undefined;
+        return getSettings(tabShareTarget.hostname, tab.id);
+      });
     case "toggleBoostPause":
       if (!isPopup) return undefined;
       return toggleBoostPause();
@@ -384,39 +465,63 @@ browser.runtime.onMessage.addListener((message, sender) => {
   }
 });
 
+// A domain-only write should not make Firefox enumerate frames on every
+// unrelated site. Changes to a global setting still go to all open tabs.
+function affectedHosts(changes) {
+  const global = ["globalVolume", "maxVolume", "useLimiter", "debugEnabled", "tabCapture", "boostPaused"];
+  if (global.some(key => changes[key])) return null;
+
+  const hosts = new Set();
+  for (const key of ["domains", "sites"]) {
+    if (!changes[key]) continue;
+    const before = changes[key].oldValue ?? {};
+    const after = changes[key].newValue ?? {};
+    for (const host of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (JSON.stringify(before[host]) !== JSON.stringify(after[host])) hosts.add(normalizeDomain(host));
+    }
+  }
+  if (changes.excludedDomains) {
+    const { oldValue, newValue } = changes.excludedDomains;
+    const before = new Set(Array.isArray(oldValue) ? oldValue : []);
+    const after = new Set(Array.isArray(newValue) ? newValue : []);
+    for (const host of before) if (!after.has(host)) hosts.add(host);
+    for (const host of after) if (!before.has(host)) hosts.add(host);
+  }
+  return hosts;
+}
+
+let delivery = Promise.resolve();
+function queueDelivery(operation) {
+  delivery = delivery.catch(() => {}).then(operation);
+  return delivery;
+}
+
+async function deliverSettings(tabId, settings) {
+  await broadcastTabMessage(tabId, { action: "settingsChanged", settings });
+  if (tabId === tabShareTargetTabId) await notifyCapturePage(settings);
+}
+
+async function updateOpenTabs(hosts) {
+  const tabs = (await browser.tabs.query({})).filter(tab =>
+    tab.id && !tab.incognito && !tab.discarded && (!hosts || hosts.has(safeHostname(tab.url))));
+  if (!tabs.length) return;
+  const snapshot = await readSettingsSnapshot();
+  if (browser.storage.session) {
+    const keys = tabs.map(tab => "temporaryVolume:" + tab.id);
+    snapshot.temporary = await browser.storage.session.get(keys).catch(() => ({}));
+  }
+  await Promise.allSettled(tabs.map(async tab => {
+    const settings = await getSettings(safeHostname(tab.url), tab.id, snapshot);
+    await deliverSettings(tab.id, settings);
+  }));
+}
+
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-
-  if (changes.tabCapture) {
-    const next = changes.tabCapture.newValue ?? DEFAULTS.tabCapture;
-    if (!next.enabled) {
-      void stopAllTabCapture();
-    }
-  }
-
-  if (!changes.boostPaused && !changes.excludedDomains && !changes.globalVolume && !changes.useLimiter && !changes.debugEnabled && !changes.domains && !changes.sites && !changes.tabCapture) {
-    return;
-  }
-
-  Promise.all([browser.tabs.query({}), readSettingsSnapshot()]).then(([tabs, snapshot]) => {
-    for (const tab of tabs) {
-      if (!tab.id) continue;
-      const hostname = tab.url ? safeHostname(tab.url) : null;
-      void getSettings(hostname, tab.id, snapshot).then((tabSettings) => {
-        void broadcastTabMessage(tab.id, {
-          action: "settingsChanged",
-          settings: tabSettings,
-          fromStorage: true
-        });
-      });
-    }
-    if (tabShareTargetTabId) {
-      void browser.tabs.get(tabShareTargetTabId).then((tab) => {
-        const host = tab.url ? safeHostname(tab.url) : null;
-        return getSettings(host, tab.id, snapshot).then((tabSettings) => notifyCapturePage(tabSettings));
-      }).catch(() => {});
-    }
-  });
+  if (changes.tabCapture && !changes.tabCapture.newValue?.enabled) void stopAllTabCapture();
+  const hosts = affectedHosts(changes);
+  if (hosts && !hosts.size) return;
+  void queueDelivery(() => updateOpenTabs(hosts)).catch(() => {});
 });
 
 browser.commands?.onCommand?.addListener(command => {

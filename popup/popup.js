@@ -177,110 +177,53 @@ async function fetchDebugSnapshot() {
   }
 }
 
-let saveVolumeTimer = null;
+let volumeRevision = 0;
 
-async function saveVolume(volume) {
-  const parsed = clamp(volume, volumeRange.min, volumeRange.max);
-  setVolumeUi(parsed);
-
-  if (saveVolumeTimer) {
-    clearTimeout(saveVolumeTimer);
-  }
-
-  saveVolumeTimer = setTimeout(async () => {
-    saveVolumeTimer = null;
-
-    if (temporaryVolumeEl?.checked && currentTab?.id && currentHostname) {
-      const current = await sendTemporaryVolume(parsed);
-      if (!current) throw new Error("Tab ist nicht mehr verfügbar.");
-      statusEl.textContent = "Pegel für diesen Tab gespeichert.";
-      await refreshBoostStatus();
-      return;
-    }
-    const store = await loadDomainStore();
-    const domains = { ...store.domains };
-
-    if (!currentHostname) {
-      await browser.storage.local.set({ globalVolume: parsed });
-      updateStatusLine(parsed);
-      await notifyTabSettings(parsed);
-      return;
-    }
-
-    if (useGlobalEl.checked) {
-      await browser.storage.local.set({
-        globalVolume: parsed,
-        domains: {
-          ...domains,
-          [currentHostname]: {
-            volume: domains[currentHostname]?.volume ?? parsed,
-            useGlobal: true
-          }
-        }
-      });
-      updateVolumeScopeHint(true, true);
-    } else {
-      await browser.storage.local.set({
-        domains: {
-          ...domains,
-          [currentHostname]: {
-            volume: parsed,
-            useGlobal: false
-          }
-        }
-      });
-      updateVolumeScopeHint(false, true);
-    }
-
-    updateStatusLine(parsed);
-    await notifyTabSettings(parsed);
-  }, 120);
+async function editVolume(fields) {
+  const result = await browser.runtime.sendMessage({
+    action: "editVolume", tabId: currentTab?.id, hostname: currentHostname, ...fields
+  });
+  if (!result) throw new Error("Tab ist nicht mehr verfügbar.");
+  return result;
 }
 
-async function notifyTabSettings(volume) {
-  if (!currentTab?.id) return;
-
-  const payload = {
-    action: "settingsChanged",
-    settings: await getPopupTabSettings()
-  };
-
-  await browser.runtime
-    .sendMessage({
-      action: "broadcastToTab",
-      tabId: currentTab.id,
-      payload
-    })
-    .catch(async () => {
-      await browser.tabs.sendMessage(currentTab.id, payload).catch(() => {});
-    });
+async function saveVolume(volume, drag = false) {
+  const parsed = clamp(volume, volumeRange.min, volumeRange.max);
+  setVolumeUi(parsed);
+  const scope = !currentHostname ? "global" : temporaryVolumeEl.checked ? "tab"
+    : useGlobalEl.checked ? "global" : "domain";
+  const revision = ++volumeRevision;
+  try {
+    await editVolume({ kind: "volume", scope, volume: parsed, drag });
+    if (revision !== volumeRevision) return;
+    if (scope === "tab") {
+      statusEl.textContent = "Pegel für diesen Tab gespeichert.";
+    } else {
+      updateVolumeScopeHint(scope === "global", true);
+      updateStatusLine();
+      await renderDomainList();
+    }
+    await refreshBoostStatus();
+  } catch {
+    if (revision === volumeRevision) statusEl.textContent = "Pegel konnte nicht gespeichert werden.";
+  }
 }
 
 async function toggleUseGlobal(useGlobal) {
   if (!currentHostname) return;
-
-  const store = await loadDomainStore();
-  const domains = { ...store.domains };
-  const parsed = clamp(volumeRange.value, volumeRange.min, volumeRange.max);
-
-  if (useGlobal) {
-    domains[currentHostname] = {
-      volume: domains[currentHostname]?.volume ?? parsed,
-      useGlobal: true
-    };
-    setVolumeUi(store.globalVolume);
-    await browser.storage.local.set({ domains });
-  } else {
-    domains[currentHostname] = {
-      volume: domains[currentHostname]?.volume ?? store.globalVolume,
-      useGlobal: false
-    };
-    setVolumeUi(domains[currentHostname].volume);
-    await browser.storage.local.set({ domains });
+  const revision = ++volumeRevision;
+  try {
+    const next = await editVolume({ kind: "useGlobal", enabled: useGlobal });
+    if (revision !== volumeRevision) return;
+    setVolumeUi(next.volume);
+    updateVolumeScopeHint(useGlobal, true);
+    updateStatusLine();
+    await renderDomainList();
+  } catch {
+    if (revision !== volumeRevision) return;
+    useGlobalEl.checked = !useGlobal;
+    statusEl.textContent = "Einstellung konnte nicht geändert werden.";
   }
-
-  updateVolumeScopeHint(useGlobal, !useGlobal);
-  updateStatusLine(Number(volumeRange.value));
 }
 
 async function saveLimiter(enabled) {
@@ -353,7 +296,7 @@ async function updateMediaCount() {
 }
 
 volumeRange.addEventListener("input", (event) => {
-  void saveVolume(event.target.value);
+  void saveVolume(event.target.value, true);
 });
 
 volumeNumber.addEventListener("change", (event) => {
@@ -416,9 +359,6 @@ const outputStatus = document.getElementById("actual-boost-status");
 function getPopupTabSettings() {
   return browser.runtime.sendMessage({action:"getPopupTabSettings",tabId:currentTab?.id});
 }
-function sendTemporaryVolume(value) {
-  return browser.runtime.sendMessage({action:"setTemporaryVolume",tabId:currentTab?.id,hostname:currentHostname,volume:value});
-}
 async function refreshBoostStatus() {
   if (!outputStatus || !currentTab?.id) return;
   const labels = {off:"Keine Verstärkung eingestellt.",active:"Verstärkter Audiopfad aktiv.",
@@ -450,14 +390,10 @@ async function renderDomainList() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Zurücksetzen";
-    remove.addEventListener("click", async () => {
-      const defaults = await browser.storage.local.get(["domains","sites","excludedDomains"]);
-      const domains = Object.fromEntries(Object.entries(defaults.domains ?? {}).filter(([key]) => normalizeDomain(key) !== host));
-      const sites = Object.fromEntries(Object.entries(defaults.sites ?? {}).filter(([key]) => normalizeDomain(key) !== host));
-      const excludedDomains = (defaults.excludedDomains ?? []).filter(key => key !== host);
-      await browser.storage.local.set({domains,sites,excludedDomains});
+    remove.addEventListener("click", () => extraAction(async () => {
+      await editVolume({ kind: "reset", hostname: host });
       await init();
-    });
+    }));
     row.append(remove);
     return row;
   }));
@@ -499,24 +435,27 @@ async function initExtraControls() {
   await renderDomainList();
   await refreshBoostStatus();
 }
-function extraAction(action) {
-  return void Promise.resolve().then(action).catch(() => { statusEl.textContent = "Einstellung konnte nicht geändert werden."; });
+async function extraAction(action) {
+  try {
+    await action();
+  } catch {
+    statusEl.textContent = "Einstellung konnte nicht geändert werden.";
+  }
 }
 pauseBoostEl?.addEventListener("click", () => extraAction(async () => {
   await browser.runtime.sendMessage({action:"toggleBoostPause"});
   await init();
 }));
 temporaryVolumeEl?.addEventListener("change", () => extraAction(async () => {
-  const result = await sendTemporaryVolume(temporaryVolumeEl.checked ? Number(volumeRange.value) : null);
-  if (!result) throw new Error("Tab unavailable");
-  await init();
+  const revision = ++volumeRevision;
+  useGlobalEl.disabled = temporaryVolumeEl.checked;
+  await editVolume({ kind: "volume", scope: "tab",
+    volume: temporaryVolumeEl.checked ? Number(volumeRange.value) : null });
+  if (revision === volumeRevision) await init();
 }));
 excludedDomainEl?.addEventListener("change", () => extraAction(async () => {
   if (!currentHostname) return;
-  const data = await browser.storage.local.get("excludedDomains");
-  const domains = new Set(Array.isArray(data.excludedDomains) ? data.excludedDomains : []);
-  if (excludedDomainEl.checked) domains.add(currentHostname); else domains.delete(currentHostname);
-  await browser.storage.local.set({excludedDomains:[...domains]});
+  await editVolume({ kind: "exclude", enabled: excludedDomainEl.checked });
   await init();
 }));
 document.getElementById("preset-form")?.addEventListener("submit", event => {

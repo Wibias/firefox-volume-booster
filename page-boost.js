@@ -290,8 +290,6 @@
      this.wiredRoute = null;
      this.lastBoostGain = 1;
      this.lastApplyPath = null;
-     this.playerVolume = this.readPlayerVolume();
-     this._lastUserChangeAt = 0;
    }
 
    readPlayerVolume() {
@@ -300,23 +298,20 @@
      return Math.max(0, Math.min(1, value));
    }
 
-effectiveOutputGain(boostGain) {
-      const gain = this.gainNode?.gain?.value ?? null;
-      // gainNode.gain.value already includes element.volume (player slider),
-      // so return the actual gainNode value directly when connected.
-      return Number((gain !== null ? gain : this.element.volume * boostGain).toFixed(3));
-   }
+    effectiveOutputGain(boostGain) {
+      if (this.element.muted) return 0;
+      const gain = this.gainNode?.gain?.value ?? boostGain;
+      return Number((this.readPlayerVolume() * gain).toFixed(3));
+    }
 
-  syncWebAudioGain(boostGain) {
-    if (!this.gainNode) return null;
-      // Once createMediaElementSource is connected, element.volume no longer
-      // affects audio output.  Use ONLY the extension's boostGain.
-      // Only element.muted matters — honor it.
-      const gain = (boostGain <= 0 || this.element.muted) ? 0 : this.playerVolume * boostGain;
-     this.lastBoostGain = gain;
-     this.gainNode.gain.value = gain;
-     return gain;
-  }
+    syncWebAudioGain(boostGain) {
+      if (!this.gainNode) return null;
+      // Firefox applies the player slider to the source before this node.
+      const gain = this.element.muted ? 0 : Math.max(0, boostGain);
+      this.lastBoostGain = gain;
+      this.gainNode.gain.value = gain;
+      return gain;
+    }
 
     shouldUseLimiter(useLimiter, boostGain) {
       return Boolean(useLimiter && boostGain > 1.01);
@@ -330,17 +325,6 @@ effectiveOutputGain(boostGain) {
 
       if (!shouldUseMesFallback(this.element)) {
         this.lastApplyPath = "skip:destination-hook-mode";
-        debugLog("apply", label, { path: this.lastApplyPath, boostGain, allowConnect });
-        return this.lastApplyPath;
-      }
-
-      if (boostGain <= 0) {
-        this.lastApplyPath = "mute:extension-zero";
-        if (this.connected && this.gainNode) {
-          this.gainNode.gain.value = 0;
-        } else {
-          this.element.volume = 0;
-        }
         debugLog("apply", label, { path: this.lastApplyPath, boostGain, allowConnect });
         return this.lastApplyPath;
       }
@@ -367,7 +351,7 @@ effectiveOutputGain(boostGain) {
             gain,
             allowConnect,
             muted: this.element.muted,
-            playerVolume: this.playerVolume
+            playerVolume: this.readPlayerVolume()
           })
         });
         return this.lastApplyPath;
@@ -461,7 +445,6 @@ effectiveOutputGain(boostGain) {
         hook?.registerFallbackRoute?.(this.element);
         this.connected = true;
         this.wiredRoute = null;
-        if (!this._lastUserChangeAt) this.playerVolume = this.readPlayerVolume();
         this.syncWebAudioGain(settings.volume / 100);
         this.ensureLimiterRouting(this.useLimiter, settings.volume / 100);
         debugLog("page-audio", `${label} connected`, { contextState: this.context.state });
@@ -545,7 +528,12 @@ effectiveOutputGain(boostGain) {
       const pending = Promise.resolve(context.resume());
       this.resumePending = pending;
       void pending.then(() => {
-        if (this.context === context) debugLog("page-audio", "AudioContext resumed", { state: context.state });
+        if (this.context !== context || context.state !== "running") return;
+        debugLog("page-audio", "AudioContext resumed", { state: context.state });
+        if (!this.connected && this.element.isConnected && !this.element.paused && !this.element.muted &&
+            settings.volume > 0 && settings.volume !== 100) {
+          void applyToAllMedia({ allowConnect: true, reason: "audio-context-resumed" });
+        }
       }, error => {
         debugLog("page-audio", "AudioContext resume failed", { error: String(error?.message || error) });
       }).finally(() => {
@@ -758,6 +746,19 @@ effectiveOutputGain(boostGain) {
     return [...elements];
   }
 
+  // Some embedded players skip the early volume setter hook. Ignore a
+  // rapid reset to full volume there unless a new user input preceded it.
+  const guardFrameLevel = window !== window.top && !window.__SVBHook?.hasRecentTrustedInput;
+  let inputSequence = 0;
+  if (guardFrameLevel) {
+    const noteInput = event => {
+      if (event.isTrusted && (event.type !== "pointermove" || event.buttons)) inputSequence++;
+    };
+    for (const type of ["pointerdown", "pointermove", "keydown", "input", "wheel"]) {
+      document.addEventListener(type, noteInput, { capture: true, passive: true });
+    }
+  }
+
   function hookMediaElement(element) {
     if (element.hasAttribute(MARK)) return;
     element.setAttribute(MARK, "1");
@@ -770,21 +771,24 @@ effectiveOutputGain(boostGain) {
      current.syncWebAudioGain(settings.volume / 100);
    };
 
+   let lastLevel = element.volume;
+   let lastChange = -Infinity;
+   let lastInput = inputSequence;
    const onVolumeChange = () => {
     if (!shouldUseMesFallback(element)) return;
     const current = getGraph(element);
-    const newVol = Math.max(0, Math.min(1, element.volume));
-    const now = Date.now();
-    const userActive = window.__SVBHook?.hasRecentTrustedInput?.() === true;
-    if (newVol === 1.0 && !userActive && now - current._lastUserChangeAt < 300) {
-      current._lastUserChangeAt = now;
-      resyncGain();
-      return;
+    if (guardFrameLevel && (current.connected || settings.volume !== 100) && element.volume !== lastLevel) {
+      const now = Date.now();
+      if (element.volume === 1 && lastInput === inputSequence && now - lastChange < 300) {
+        element.volume = lastLevel;
+        return;
+      }
+      lastLevel = element.volume;
+      lastChange = now;
+      lastInput = inputSequence;
     }
-    current._lastUserChangeAt = now;
-    current.playerVolume = newVol;
     if (!current.connected) {
-      if (!element.muted && settings.volume > 0) void applyToAllMedia({ allowConnect: true, reason: "media:volumechange" });
+      if (!element.muted && settings.volume !== 100) void applyToAllMedia({ allowConnect: true, reason: "media:volumechange" });
       return;
     }
     resyncGain();
@@ -819,7 +823,11 @@ effectiveOutputGain(boostGain) {
       return null;
     }
 
-    return graph.apply(settings.volume, settings.useLimiter, options);
+    const path = await graph.apply(settings.volume, settings.useLimiter, options);
+    if (settings.volume === 0 && !graph.connected) {
+      window.__SVBHook?.muteUntilReset?.(element);
+    }
+    return path;
   }
 
   async function applyViaDestinationHook() {
@@ -1131,10 +1139,12 @@ effectiveOutputGain(boostGain) {
 
     switch (data.type) {
       case "configure": {
+        const wasSilent = settings.volume === 0;
         settings = {
           ...settings,
           ...(data.settings ?? {})
         };
+        if (wasSilent && settings.volume > 0) window.__SVBHook?.releaseTemporaryMutes?.();
         debugEnabled = Boolean(data.debugEnabled);
         const reason = data.reason ?? "configure";
         const allowConnect =
@@ -1208,7 +1218,7 @@ effectiveOutputGain(boostGain) {
   );
 
   debugLog("boot", "page boost ready", {
-    extensionVersion: "1.9.2",
+    extensionVersion: "1.9.3",
     href: location.href.slice(0, 120),
     hook: Boolean(window.__SVBHook)
   });

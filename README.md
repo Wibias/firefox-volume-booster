@@ -8,6 +8,8 @@ A Firefox extension for per-domain and global media-volume control, including We
 ## Features
 
 - Per-domain or global volume settings, up to 500%.
+- At 100%, the player keeps its original level. A 50% player at 150% boost gives a 75% signal before limiting. Setting the booster to zero preserves the player's slider.
+- Temporary tab volume stays separate from saved domain and global levels. Changes follow the scope selected when you move the slider, even if you immediately switch scopes or close the popup.
 - Optional audio limiter.
 - Media-player integration for supported MSE/DASH and other HTML media.
 - An optional Firefox display-sharing path for cases where ordinary amplification is unavailable.
@@ -43,6 +45,14 @@ python scripts/build_xpi.py
 
 The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads the version from the manifest, refuses overwrites and uses the explicit `build-files.json` allowlist. Identical source bytes produce identical unsigned packages. Signing is a separate step. Versioned packages are generated from source; obsolete tracked XPIs are removed from the current tree.
 
+With `geckodriver` on PATH, run the optional signal check in a disposable Firefox profile. Append `--binary` followed by the browser executable path to select Waterfox.
+
+```sh
+python scripts/test_firefox_smoke.py dist/firefox-volume-booster-1.9.3.xpi --audio
+```
+
+The test uses a loopback page with a muted output sink. It measures four player levels before installation, then at 100% and 150% boost.
+
 ## Release status and licensing
 
-Version 1.9.2 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 1.9.3 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-volume-booster/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.

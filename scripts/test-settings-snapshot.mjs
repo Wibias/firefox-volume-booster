@@ -79,3 +79,36 @@ test("global pause and explicit site opt-out override even a tab setting", async
     assert.equal(result.temporaryVolume,175);
   }
 });
+
+test("maximum changes reach all tabs with a single batched session read", async () => {
+  const e = environment({ maxVolume: 160 }, { hostname: "example.test", volume: 145 });
+  const reads = [];
+  e.ctx.browser.storage.session.get = async keys => {
+    if (keys === "tabShareTarget") return {};
+    reads.push(keys);
+    return { "temporaryVolume:1": { hostname: "example.test", volume: 145 } };
+  };
+  e.notify({maxVolume: {oldValue: 500, newValue: 160}}, "local");
+  for (let i=0; i<20 && e.messages.length<30; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(e.messages.length, 30);
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].length, 30);
+  assert.equal(e.messages.find(row => row.id === 1).message.settings.volume, 145);
+  assert.equal(e.messages.find(row => row.id === 3).message.settings.volume, 160);
+});
+
+test("site edits notify only matching domains, including aliases and removed exclusions", async () => {
+  const e = environment();
+  e.notify({ domains: {
+    oldValue: { "www.example.test": 130, "global.test": {volume:400,useGlobal:true} },
+    newValue: { "www.example.test": 240, "global.test": {volume:400,useGlobal:true} }
+  } }, "local");
+  for (let i=0; i<10; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(e.messages.length, 15);
+  assert.ok(e.messages.every(row => row.id % 2));
+  e.messages.length = 0;
+  e.notify({ excludedDomains: {oldValue:["global.test"], newValue:[]} }, "local");
+  for (let i=0; i<10; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(e.messages.length, 15);
+  assert.ok(e.messages.every(row => !(row.id % 2)));
+});
