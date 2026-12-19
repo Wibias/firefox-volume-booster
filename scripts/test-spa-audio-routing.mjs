@@ -6,8 +6,8 @@ import {fileURLToPath} from 'node:url';
 const root = process.env.SVB_TEST_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hook = fs.readFileSync(path.join(root,'page-hook.js'),'utf8');
 const boost = fs.readFileSync(path.join(root,'page-boost.js'),'utf8');
-function setup(host='www.tiktok.com') {
-  const ctx=vm.createContext({console, setTimeout, clearTimeout, URL, host});
+function setup(host='www.tiktok.com',embedded=false) {
+  const ctx=vm.createContext({console, setTimeout, clearTimeout, URL, host, embedded});
   vm.runInContext(`
   const messages=[], media=[], contexts=[], claims=new WeakMap();
   let suspendNew=false, fullMediaScans=0;
@@ -41,11 +41,11 @@ function setup(host='www.tiktok.com') {
   const document=new Target();document.documentElement={};document.querySelectorAll=q=>{fullMediaScans++; return q==='*'?[]:media.filter(e=>e.isConnected)};
   const history={pushState(){},replaceState(){}};
   const location={hostname:host,origin:'https://'+host,href:'https://'+host+'/feed',pathname:'/feed'};
-  const window=globalThis;window.top=window;const windowEvents=new Target();window.addEventListener=windowEvents.addEventListener.bind(windowEvents);
+  const window=globalThis;window.top=embedded?{}:window;const windowEvents=new Target();window.addEventListener=windowEvents.addEventListener.bind(windowEvents);
   window.postMessage=m=>messages.push(m);class MutationObserver{constructor(fn){this.fn=fn}observe(){}};
   function config(volume=355){windowEvents.emit('message',{source:window,origin:location.origin,data:{source:'safe-volume-booster',type:'configure',reason:'settings-changed',settings:{volume,useLimiter:false}}})}
   function apply(){windowEvents.emit('message',{source:window,origin:location.origin,data:{source:'safe-volume-booster',type:'apply',reason:'spa-scan',allowConnect:true}})}
-  function event(type,e){document.emit(type,{target:e})}
+  function event(type,e){document.emit(type,{target:e}); e.emit(type)}
   function snapshot(){windowEvents.emit('message',{source:window,origin:location.origin,data:{source:'safe-volume-booster',type:'get-debug-snapshot'}});return messages.at(-1).snapshot}
   `,ctx);
   vm.runInContext(hook,ctx);vm.runInContext(boost,ctx);
@@ -64,7 +64,7 @@ function setup(host='www.tiktok.com') {
  const t=setup();t.run('suspendNew=true; const v=new HTMLMediaElement(); config(); for(let i=0;i<20;i++)apply()');await t.flush();
  assert.equal(t.run('contexts.length'),1);assert.equal(t.run('claims.has(v)'),false);assert.equal(t.run('contexts[0].resumeCalls'),1);
  assert.ok(t.run('messages.some(m=>m.type==="apply-summary")'),'pending resume must not block scans');
- t.run('contexts[0].release(); apply()');await t.flush();assert.equal(t.run('claims.has(v)'),true);
+ t.run('contexts[0].release()');await t.flush();assert.equal(t.run('claims.has(v)'),true,'resume should boost without a new page event');
  console.log('PASS suspended context does not claim media or block scheduler');
 }
 {
@@ -74,13 +74,18 @@ function setup(host='www.tiktok.com') {
  assert.equal(t.run('contexts[0].closed'),0);assert.equal(t.run('claims.get(v)===original'),true);assert.equal(t.run('original.connections.length'),1);
  t.run('v.isConnected=false; apply()');await t.flush();t.run('v.isConnected=true; config(200)');await t.flush();
  assert.equal(t.run('contexts[0].closed'),0);assert.equal(t.run('claims.get(v)===original'),true);
- assert.ok(Math.abs(t.run('snapshot().media[0].gain')-.46)<1e-8);
+ assert.equal(t.run('snapshot().media[0].gain'),2,'the graph applies only the 200% boost');
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),.46,'the 23% player level is included once');
+ t.run('v.volume=.5; event("volumechange",v)');await t.flush();
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),1);
+ t.run('v.muted=true; event("volumechange",v)');await t.flush();
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),0);
  console.log('PASS MES survives destination hook takeover and SPA detach/reinsert');
 }
 {
  const t=setup('www.twitch.tv');t.run('suspendNew=true; const v=new HTMLMediaElement(); config(); for(let i=0;i<20;i++)apply()');await t.flush();
  assert.equal(t.run('contexts.length'),1);assert.equal(t.run('claims.has(v)'),false);assert.equal(t.run('contexts[0].resumeCalls'),1);
- t.run('contexts[0].release(); apply()');await t.flush();assert.equal(t.run('claims.has(v)'),true);
+ t.run('contexts[0].release()');await t.flush();assert.equal(t.run('claims.has(v)'),true,'fallback should connect immediately after resume');
  console.log('PASS fallback route also waits without blocking or duplicate contexts');
 }
 
@@ -97,4 +102,71 @@ function setup(host='www.tiktok.com') {
  await t.flush();
  assert.equal(t.run('v.volume'),.23,'reset keeps original player volume');
  console.log('PASS neutral startup skips scans; enable and reset still route audio');
+}
+
+{
+ const t=setup('www.twitch.tv');
+ t.run('const v=new HTMLMediaElement(); config(0); apply()');await t.flush();
+ assert.equal(t.run('v.volume'),.23,'starting at zero must preserve the player slider');
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),0);
+ t.run('config(100)');await t.flush();
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),.23,'reset restores the original level');
+ console.log('PASS initial silence and reset preserve native player volume');
+}
+
+{
+ const t=setup();
+ t.run('const one=new AudioContext(), v=new HTMLMediaElement(); one.createMediaElementSource(v); const other=new AudioContext(), mix=other.createGain(); mix.connect(other.destination); config(150)');
+ await t.flush();
+ assert.equal(t.run('mix.connections[0].gain?.value'),1.5,'a media source in another context must not bypass this output');
+ t.run('const w=new HTMLMediaElement(); other.createMediaElementSource(w).connect(mix)');
+ assert.equal(t.run('claims.get(w).connections[0]===mix'),true,'a prewired output must not receive a second boost');
+ assert.equal(t.run('mix.connections[0].gain.value'),1.5,'the last player slider must not change unrelated audio');
+ console.log('PASS independent audio contexts and destination-first players');
+}
+
+{
+ const t=setup('www.youtube.com',true);
+ t.run('const v=new HTMLMediaElement(); config(150);apply()');await t.flush();
+ t.run('v.volume=.5; event("volumechange",v)');await t.flush();
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),.75);
+ t.run('v.volume=1; event("volumechange",v)');await t.flush();
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),.75,'a site reset must not double the output in a frame without the early hook');
+ t.run('document.emit("input",{isTrusted:true}); v.volume=1; event("volumechange",v)');await t.flush();
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),1.5,'the user can still raise the player level');
+ console.log('PASS embedded player rejects a rapid automatic reset and accepts trusted input');
+}
+
+{
+ const t=setup('www.twitch.tv');
+ t.run('suspendNew=true; const v=new HTMLMediaElement(), alreadyMuted=new HTMLMediaElement({muted:true}); config(0); apply()');await t.flush();
+ assert.equal(t.run('v.muted'),true,'a suspended context must not leak the native signal at zero');
+ assert.equal(t.run('v.volume'),.23);
+ assert.equal(t.run('claims.has(v)'),false);
+ t.run('config(100)');await t.flush();
+ assert.equal(t.run('v.muted'),false,'release only the booster mute');
+ assert.equal(t.run('alreadyMuted.muted'),true,'keep the initial player mute');
+ assert.equal(t.run('v.volume'),.23);
+ t.run('config(0)');await t.flush();
+ t.run('v.muted=true; config(100)');await t.flush();
+ assert.equal(t.run('v.muted'),true,'keep a player mute selected while the booster was at zero');
+ console.log('PASS suspended Web Audio keeps zero silent without losing the player mute');
+}
+
+for (const host of ['www.twitch.tv','www.tiktok.com']) {
+ const t=setup(host);
+ t.run('suspendNew=true; const v=new HTMLMediaElement(); config(150)');await t.flush();
+ t.run('config(100)');await t.flush();
+ t.run('contexts[0].release()');await t.flush();
+ assert.equal(t.run('claims.has(v)'),false,'a delayed resume must respect reset to 100%');
+}
+
+{
+ const t=setup('www.youtube.com',true);
+ t.run('suspendNew=true; const v=new HTMLMediaElement(); config(150)');await t.flush();
+ t.run('v.volume=.5; event("volumechange",v); v.volume=1; event("volumechange",v)');await t.flush();
+ assert.equal(t.run('v.volume'),.5,'protect the player while its audio context is still starting');
+ t.run('contexts[0].release()');await t.flush();
+ assert.equal(t.run('snapshot().media[0].effectiveOutput'),.75);
+ console.log('PASS resume respects the latest settings and embedded player level');
 }

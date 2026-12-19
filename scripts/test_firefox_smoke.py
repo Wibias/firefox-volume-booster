@@ -1,4 +1,5 @@
 """Temporary installation and extension-page smoke test in native Firefox."""
+import argparse
 import json
 import os
 import pathlib
@@ -12,7 +13,7 @@ import urllib.request
 import zipfile
 
 
-def run(xpi):
+def run(xpi, *, binary=None, audio=False):
     with zipfile.ZipFile(xpi) as z:
         manifest = json.loads(z.read("manifest.json"))
     addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
@@ -53,14 +54,20 @@ def run(xpi):
                 "browserName": "firefox",
                 "moz:firefoxOptions": {
                     "args": ["-headless"],
+                    **({"binary": str(binary)} if binary else {}),
                     "prefs": {
                         "browser.startup.homepage": "about:blank",
                         "browser.startup.page": 0,
+                        **({"media.autoplay.default": 0, "media.autoplay.block-webaudio": False} if audio else {}),
                     },
                 },
             }}})
             session = "/session/" + result["sessionId"]
             print("Firefox", result["capabilities"]["browserVersion"], flush=True)
+            if audio:
+                import firefox_audio_probe
+                reference = firefox_audio_probe.measure(request, session, "native")
+                request("POST", session + "/url", {"url": "about:blank"})
             installed = request("POST", session + "/moz/addon/install",
                                 {"path": str(xpi.resolve()), "temporary": True})
             if installed != addon_id:
@@ -128,6 +135,8 @@ def run(xpi):
                 raise AssertionError(f"Popup smoke failed: {result!r}")
             print(json.dumps(result), flush=True)
             print("Temporary install, popup, storage and private-window policy: PASS", flush=True)
+            if audio:
+                firefox_audio_probe.verify(request, session, url, reference)
         except Exception:
             log.seek(0)
             print(log.read().decode(errors="replace")[-12000:], file=sys.stderr)
@@ -147,4 +156,9 @@ def run(xpi):
 
 
 if __name__ == "__main__":
-    run(pathlib.Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("xpi", type=pathlib.Path)
+    parser.add_argument("--binary", type=pathlib.Path, help="Path to the Firefox or Waterfox executable")
+    parser.add_argument("--audio", action="store_true", help="Compare native and boosted signal levels on loopback")
+    args = parser.parse_args()
+    run(args.xpi, binary=args.binary, audio=args.audio)

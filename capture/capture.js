@@ -146,8 +146,8 @@ async function refreshGainFromTarget() {
     return;
   }
   const settings = await browser.runtime.sendMessage({
-    action: "getSettingsForHost",
-    hostname: targetHostname
+    action: "getTabShareSettings",
+    tabId: targetTabId
   });
   await applySettings(settings);
 }
@@ -312,9 +312,6 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (area === "session" && changes.tabShareTarget && !changes.tabShareTarget.newValue) {
     void stopShare("Capture target closed. Reopen Tab-Share.").then(loadTarget).catch(() => {});
     return;
-  }
-  if (area === "local" && (changes.globalVolume || changes.useLimiter || changes.domains || changes.sites)) {
-    void refreshGainFromTarget();
   }
 });
 

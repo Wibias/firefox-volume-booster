@@ -7,7 +7,7 @@
  * - Proactively claims native <video>/<audio> when players don't (xvideos, etc.).
  */
 (() => {
-  if (window.__SVBHook && window.__SVBHook.version === "1.9.2") return;
+  if (window.__SVBHook && window.__SVBHook.version === "1.9.3") return;
 
   // Keep the lookup weak; native/page-owned audio graphs remain authoritative.
   // Never close a context simply because its element was temporarily detached.
@@ -48,20 +48,19 @@
   const proactiveEntries = new WeakIterableSet();
   const gainContexts = new WeakMap();
   const gainElements = new WeakMap();
-  const chainElements = new WeakMap();
+  const sourceContexts = new WeakSet();
   const elementPlayerVol = new WeakMap();
   const trustedInput = { pointerDown: false, lastAt: 0 };
   let internalConnect = false;
   let sourceRouteCount = 0;
 
 const state = (window.__SVBHook = {
-  version: "1.9.2",
+  version: "1.9.3",
   boostGain: 1,
   useLimiter: false,
   interceptCount: 0,
   sourceGainCount: 0,
   chains,
-   playerVol: 1.0,
   lastProactive: null
 });
 
@@ -69,6 +68,22 @@ const state = (window.__SVBHook = {
   const origDisconnect = AudioNode.prototype.disconnect;
   const origCreateMediaElementSource = AudioContext.prototype.createMediaElementSource;
   const origPlay = HTMLMediaElement.prototype.play;
+  const _origMutedDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+
+  // A suspended context cannot silence a player it has not claimed. Only
+  // release mutes we set ourselves, even if the player leaves the DOM.
+  const temporaryMutes = new WeakIterableSet();
+  state.muteUntilReset = element => {
+    if (element.muted) return;
+    temporaryMutes.add(element);
+    _origMutedDescriptor.set.call(element, true);
+  };
+  state.releaseTemporaryMutes = () => {
+    for (const element of temporaryMutes) {
+      temporaryMutes.delete(element);
+      if (element.muted) _origMutedDescriptor.set.call(element, false);
+    }
+  };
 
   function isYouTubeHost() {
     return /(^|\.)youtube\.com$/i.test(location.hostname);
@@ -154,11 +169,6 @@ const state = (window.__SVBHook = {
     return Math.max(0, Math.min(1, parsed));
   }
 
-  function playerVolumeForElement(element) {
-    const cached = elementPlayerVol.get(element);
-    return cached === undefined ? clampVolume(element?.volume) : cached;
-  }
-
   function noteTrustedInput(event) {
     if (!event.isTrusted) return;
     if (event.type === "pointerdown") trustedInput.pointerDown = true;
@@ -176,21 +186,13 @@ const state = (window.__SVBHook = {
     trustedInput.pointerDown || Date.now() - trustedInput.lastAt < 250;
 
   function syncGainValue(gainNode) {
-    const element = gainElements.get(gainNode);
-    const playerVol = element ? playerVolumeForElement(element) : state.playerVol;
-    const g = state.boostGain <= 0 ? 0 : state.boostGain;
-    gainNode.gain.value = g * playerVol;
+    // Firefox already applies the player's volume at the media source.
+    // The extension's gain must be unity at 100%, including on mixed audio.
+    gainNode.gain.value = Math.max(0, state.boostGain);
   }
 
   function shouldLimit() {
     return state.useLimiter && state.boostGain > 1.01;
-  }
-
-  function syncChain(chain) {
-    const element = chainElements.get(chain.context);
-    const playerVol = element ? playerVolumeForElement(element) : state.playerVol;
-    const g = state.boostGain <= 0 ? 0 : state.boostGain;
-    chain.gainNode.gain.value = g * playerVol;
   }
 
   function wireChain(chain) {
@@ -232,7 +234,7 @@ const state = (window.__SVBHook = {
         wiredRoute: null,
         destConnected: false
       };
-      syncChain(chain);
+      syncGainValue(chain.gainNode);
       state.contexts.set(context, chain);
       chains.add(chain);
     }
@@ -269,11 +271,20 @@ const state = (window.__SVBHook = {
     };
   }
 
-  function resumeContext(context) {
+  function resumeContext(context, waitingElement = null) {
     if (context?.state !== "suspended" || pendingResumes.has(context)) return;
+    const target = waitingElement ? new WeakRef(waitingElement) : null;
     const pending = Promise.resolve(context.resume());
     pendingResumes.set(context, pending);
-    void pending.catch(() => {}).finally(() => pendingResumes.delete(context));
+    void pending.then(() => {
+      // A user gesture can release autoplay long after the last media event.
+      // Recheck the element and the current settings before claiming it.
+      const element = target?.deref();
+      const entry = element && proactiveContexts.get(element);
+      if (entry?.context === context && !entry.source && context.state === "running") {
+        proactiveBoostElement(element);
+      }
+    }).catch(() => {}).finally(() => pendingResumes.delete(context));
   }
 
   function pruneClosedGraphs() {
@@ -360,7 +371,7 @@ const state = (window.__SVBHook = {
     try {
       const context = existingProactive?.context ?? new AudioContext();
       if (!existingProactive) proactiveContexts.set(element, { context, source: null, gainNode: null });
-      resumeContext(context);
+      resumeContext(context, element);
       if (context.state !== "running") return { ok: false, reason: "waiting-for-context" };
       const source = context.createMediaElementSource(element);
       source.connect(context.destination);
@@ -408,7 +419,6 @@ const state = (window.__SVBHook = {
   }
 
 const _origVolumeDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
-const _origMutedDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
 const _hookUserMuted = new WeakMap();
  const _hookMuteArmedAt = new WeakMap();
 const _hookLastChange = new WeakMap();
@@ -419,7 +429,6 @@ const _hookLastChange = new WeakMap();
     set(v) {
       const clamped = clampVolume(v);
       const prev = elementPlayerVol.get(this);
-      const now = Date.now();
       const userActive = state.hasRecentTrustedInput();
 
       // Sites often restore their own 100% volume after the user picked a lower
@@ -427,9 +436,6 @@ const _hookLastChange = new WeakMap();
       if (prev !== undefined && clamped === 1.0 && prev !== 1.0 && !userActive) { return; }
       elementPlayerVol.set(this, clamped);
       _origVolumeDescriptor.set.call(this, clamped);
-      state.playerVol = clamped;
-      for (const gainNode of liveGains) { syncGainValue(gainNode); }
-      for (const chain of chains) { syncChain(chain); }
     },
     get() { return _origVolumeDescriptor.get.call(this); }
   });
@@ -439,6 +445,7 @@ const _hookLastChange = new WeakMap();
  Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
    set(v) {
      const nowMuted = Boolean(v);
+     if (nowMuted) temporaryMutes.delete(this);
      const hadEntry = _hookUserMuted.has(this);
      const prev = _hookUserMuted.get(this);
      const now = Date.now();
@@ -485,18 +492,24 @@ const _hookLastChange = new WeakMap();
       throw error;
     }
 
-   const gainNode = this.createGain();
-    // Initialize playerVol from this element's current volume.
     elementPlayerVol.set(element, clampVolume(element.volume));
+    // Players can connect their mixer to the output before creating sources.
+    // Keep that context on its existing output path to avoid a second boost.
+    const chain = state.contexts?.get(this);
+    if (chain) {
+      elementRoutes.set(element, { source, gainNode: chain.gainNode, context: this });
+      return source;
+    }
+
+    const gainNode = this.createGain();
     gainElements.set(gainNode, element);
     gainContexts.set(gainNode, this);
-    chainElements.set(this, element);
-    state.playerVol = clampVolume(element.volume);
-   syncGainValue(gainNode);
-   delegateSourceToGain(source, gainNode);
-   elementRoutes.set(element, { source, gainNode, context: this });
-   return source;
- };
+    syncGainValue(gainNode);
+    delegateSourceToGain(source, gainNode);
+    sourceContexts.add(this);
+    elementRoutes.set(element, { source, gainNode, context: this });
+    return source;
+  };
 
   AudioNode.prototype.connect = function connectPatched(destination, output, input) {
     if (internalConnect) {
@@ -509,7 +522,7 @@ const _hookLastChange = new WeakMap();
 
     if (destination instanceof AudioDestinationNode) {
       pruneClosedGraphs();
-      if (sourceRouteCount > 0) {
+      if (sourceContexts.has(destination.context)) {
         return origConnect.call(this, destination, output, input);
       }
 
@@ -518,7 +531,7 @@ const _hookLastChange = new WeakMap();
         return origConnect.call(this, destination, output, input);
       }
 
-      syncChain(chain);
+      syncGainValue(chain.gainNode);
       const routeKey = wireChain(chain);
       state.interceptCount += 1;
       state.lastRouteKey = routeKey;
@@ -587,7 +600,7 @@ const _hookLastChange = new WeakMap();
     }
 
     for (const chain of chains) {
-      syncChain(chain);
+      syncGainValue(chain.gainNode);
       wireChain(chain);
     }
 

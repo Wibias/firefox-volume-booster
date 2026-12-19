@@ -180,7 +180,9 @@ firstElement.volume = 0.25;
 firstContext.createMediaElementSource(firstElement);
 
 let gains = hook.getDebugState().mesGains.map((entry) => entry.gain);
-assert(near(gains[0], 0.5), `first element gain must include player volume, got ${gains[0]}`);
+// Firefox's MediaElementAudioSourceNode already carries the player's level.
+const output = (element, gain) => (element.muted ? 0 : element.volume) * gain;
+assert(near(output(firstElement, gains[0]), 0.5), `25% at 200% must give 50%, got gain ${gains[0]}`);
 
 const secondContext = new AudioContext();
 const secondElement = new HTMLMediaElement();
@@ -189,25 +191,30 @@ secondContext.createMediaElementSource(secondElement);
 
 hook.applySettings({ volume: 200, useLimiter: false });
 gains = hook.getDebugState().mesGains.map((entry) => entry.gain);
-assert(near(gains[0], 0.5), `second media element must not reset first gain, got ${gains[0]}`);
-assert(near(gains[1], 2), `second element must use its own volume, got ${gains[1]}`);
+assert(near(output(firstElement, gains[0]), 0.5), "second media element must not reset first output");
+assert(near(output(secondElement, gains[1]), 2), "second element must use its own volume");
 
 firstElement.volume = 0.5;
 gains = hook.getDebugState().mesGains.map((entry) => entry.gain);
-assert(near(gains[0], 1), `first gain must follow its own volume, got ${gains[0]}`);
+assert(near(output(firstElement, gains[0]), 1), "50% at 200% must give 100%");
 assert(near(gains[1], 2), `first volume change must not alter second gain, got ${gains[1]}`);
 
 firstElement.volume = 0.4;
 firstElement.volume = 1;
 assert(firstElement.volume === 0.4, `programmatic reset must be blocked, got ${firstElement.volume}`);
 gains = hook.getDebugState().mesGains.map((entry) => entry.gain);
-assert(near(gains[0], 0.8), `blocked reset must keep gain, got ${gains[0]}`);
+assert(near(output(firstElement, gains[0]), 0.8), "blocked reset must keep the original output");
+
+hook.applySettings({ volume: 100, useLimiter: false });
+gains = hook.getDebugState().mesGains.map((entry) => entry.gain);
+assert(near(gains[0], 1) && near(gains[1], 1), "neutral boost must be transparent to both players");
+hook.applySettings({ volume: 200, useLimiter: false });
 
 document.dispatch("pointerdown");
 firstElement.volume = 1;
 assert(firstElement.volume === 1, `trusted input must raise volume, got ${firstElement.volume}`);
 gains = hook.getDebugState().mesGains.map((entry) => entry.gain);
-assert(near(gains[0], 2), `trusted input must raise gain, got ${gains[0]}`);
+assert(near(output(firstElement, gains[0]), 2), "trusted input must raise output");
 document.dispatch("pointerup");
 
 // createMediaElementSource() outputs silence for cross-origin media that is not

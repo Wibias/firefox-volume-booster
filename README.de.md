@@ -10,6 +10,8 @@ Firefox-Erweiterung für laute, MSE/DASH-kompatible Lautstärkeregelung pro Tab 
 ## Funktionen
 
 - Lautstärke pro Domain oder als globaler Standard, bis 500 %.
+- Bei 100 % bleibt der Pegel des Players erhalten. Ein Player mit 50 % liefert bei 150 % Verstärkung vor dem Limiter 75 % Signalpegel. 0 % am Booster lässt den Regler im Player unverändert.
+- Die Lautstärke für einen einzelnen Tab bleibt von Domain- und globalen Werten getrennt. Beim Verschieben des Reglers zählt der dann gewählte Bereich. Du kannst direkt danach das Popup schließen oder den Bereich wechseln.
 - Kompatibel mit Media Source Extensions (MSE) und DASH-Playern.
 - Optionales Abgreifen des Tab-Audios über `getDisplayMedia`, wenn die normale Verstärkung nicht greift.
 - Keine Änderung an der Signatur bestehender Webseiten; die Verstärkung läuft über einen kontrollierten Audio-Graphen.
@@ -38,5 +40,13 @@ Das Paket und seine SHA-256-Prüfsumme werden unter `dist/firefox-volume-booster
 ```powershell
 Get-ChildItem scripts -Filter *.mjs | ForEach-Object { node $_.FullName }
 ```
+
+Nach dem Build lässt sich das Signal in einem frischen Firefox-Profil messen. Dazu muss `geckodriver` im Suchpfad liegen. Für Waterfox kannst du `--binary` und den Pfad zur Browserdatei ergänzen.
+
+```sh
+python scripts/test_firefox_smoke.py dist/firefox-volume-booster-1.9.3.xpi --audio
+```
+
+Der Test vergleicht ein lokales, am Ausgang stummgeschaltetes Signal ohne Erweiterung und bei 100 % und 150 % Verstärkung. Er prüft vier Stellungen des Player-Reglers.
 
 Die Versionshistorie steht in [CHANGELOG.md](CHANGELOG.md).

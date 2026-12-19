@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.3 (release candidate)
+
+- Apply the player volume once. Keep independent audio contexts separate, avoid boosting prewired mixers twice and preserve the player slider when starting at 0%.
+- Preserve rapid volume-reset protection in embedded players and keep zero silent when Firefox suspends Web Audio. Restore only mutes applied by the extension.
+- Apply the latest volume as soon as Firefox lets the audio context run, even if the player sends no further events.
+- Save volume changes in the background with the scope selected at input time. Rapid slider edits survive closing the popup and changing scopes. Edits from multiple windows are serialized.
+- Refresh only affected sites after a domain edit and read temporary tab levels in one batch for shared changes.
+- Start Tab-Share with the target tab's temporary level and ignore stale or unrelated capture targets.
+
 ## 1.9.2 (release candidate)
 
 - Fix the toolbar popup collapsing into a narrow column in Firefox and Waterfox.
